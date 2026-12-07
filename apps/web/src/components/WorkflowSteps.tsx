@@ -1,20 +1,25 @@
-export default function WorkflowSteps({
-  stage,
-}: {
-  stage: 'capture' | 'review' | 'refine'
-}) {
+type Stage = 'capture' | 'review' | 'refine'
+
+const STEPS: { id: Stage; label: string; num: number }[] = [
+  { id: 'capture', label: 'Capture', num: 1 },
+  { id: 'review', label: 'Review', num: 2 },
+  { id: 'refine', label: 'Refine', num: 3 },
+]
+
+export default function WorkflowSteps({ stage }: { stage: Stage }) {
+  const activeIdx = STEPS.findIndex((s) => s.id === stage)
   return (
-    <ol className="workflow-steps" aria-label="Recording workflow">
-      {(['capture', 'review', 'refine'] as const).map((value, i) => (
-        <li key={value} aria-current={value === stage ? 'step' : undefined}>
-          <span>0{i + 1}</span>{' '}
-          {value === 'refine'
-            ? 'Refine & export'
-            : value === 'review'
-              ? 'Review'
-              : 'Capture'}
-        </li>
-      ))}
-    </ol>
+    <nav className="stepper" aria-label="Workflow steps">
+      {STEPS.map((step, index) => {
+        const cls =
+          index < activeIdx ? 'done' : index === activeIdx ? 'active' : ''
+        return (
+          <span key={step.id} className={`step-pill ${cls}`}>
+            <span>{index < activeIdx ? '✓' : step.num}</span>
+            <span>{step.label}</span>
+          </span>
+        )
+      })}
+    </nav>
   )
 }

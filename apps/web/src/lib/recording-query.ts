@@ -12,9 +12,10 @@ export const recordingsQuery = queryOptions({
       ? 3000
       : false,
 })
-export function newestFirst(recordings: Recording[] = []) {
+
+export function newestFirst(recordings: Recording[] | undefined): Recording[] {
+  if (!recordings) return []
   return [...recordings].sort(
-    (a, b) =>
-      b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id),
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
   )
 }

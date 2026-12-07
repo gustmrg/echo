@@ -1,35 +1,30 @@
 import { Link } from '@tanstack/react-router'
 import type { Recording } from '../api/recordings'
+import { formatBytes, formatContentType, formatRelativeDate } from '../lib/format'
 import StatusBadge from './StatusBadge'
-import { IconMic } from './ui'
-import { formatBytes, formatContentType } from '../lib/format'
 
 export default function RecordingCard({ recording }: { recording: Recording }) {
   return (
     <Link
       to="/recordings/$recordingId"
       params={{ recordingId: recording.id }}
-      className="recording-row"
+      className="recording-card"
     >
-      <span className="recording-title">
-        <span className="recording-icon">
-          <IconMic size={17} />
+      <div className="recording-card-main">
+        <span className="recording-card-title">
+          {recording.title ?? recording.fileName}
         </span>
-        <span>
-          <strong>{recording.title ?? recording.fileName}</strong>
-          <small>
-            {formatContentType(recording.contentType)} ·{' '}
-            {new Date(recording.createdAt).toLocaleDateString(undefined, {
-              month: 'short',
-              day: 'numeric',
-            })}
-          </small>
+        <span className="recording-card-meta">
+          <span>{formatBytes(recording.fileSizeBytes)}</span>
+          <span aria-hidden="true">·</span>
+          <span>{formatContentType(recording.contentType)}</span>
+          <span aria-hidden="true">·</span>
+          <span>{formatRelativeDate(recording.createdAt)}</span>
         </span>
-      </span>
-      <span className="recording-size">
-        {formatBytes(recording.fileSizeBytes)}
-      </span>
-      <StatusBadge status={recording.status} />
+      </div>
+      <div className="recording-card-right">
+        <StatusBadge status={recording.status} />
+      </div>
     </Link>
   )
 }

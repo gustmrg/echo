@@ -9,13 +9,21 @@ export interface Refinement {
   content: string | null
   failureReason: string | null
 }
+
 export function getRefinements(id: string): Promise<Refinement[]> {
-  return apiFetch(`/recordings/${id}/refinements`)
+  return apiFetch<Refinement[]>(`/recordings/${id}/refinements`)
 }
-export function createRefinement(id: string, format: OutputFormat, expectedRevision: number,
-  requestKey: string, regenerate = false): Promise<Refinement> {
-  return apiFetch(`/recordings/${id}/refinements`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
+
+export function createRefinement(
+  id: string,
+  format: OutputFormat,
+  expectedRevision: number,
+  requestKey: string,
+  regenerate = false,
+): Promise<Refinement> {
+  return apiFetch<Refinement>(`/recordings/${id}/refinements`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ format, expectedRevision, requestKey, regenerate }),
   })
 }

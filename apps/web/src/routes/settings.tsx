@@ -1,57 +1,108 @@
-const pipeline = [
-  { stage: 'Record or import audio', live: true },
-  { stage: 'Audio transcription', live: true },
-  { stage: 'Transcript editing — saved across sessions', live: true },
-  { stage: 'AI refinement (Blog, Interview, Notes, News)', live: true },
-  { stage: 'Copy & download output', live: true },
-]
+import { usePwa } from '../pwa/usePwaInstall'
+import { useOfflineOutbox } from '../pwa/useOfflineOutbox'
+import OutboxBanner from '../components/OutboxBanner'
+import { Button, IconDownload, IconPhone, IconRefresh } from '../components/ui'
 
 export default function SettingsPage() {
+  const pwa = usePwa()
+  const outbox = useOfflineOutbox()
+  const wakeLockSupported =
+    typeof navigator !== 'undefined' && 'wakeLock' in navigator
+
+  const metrics = [
+    {
+      label: 'Connectivity',
+      value: pwa.online ? 'Online' : 'Offline',
+      tone: pwa.online ? 'success' : 'warning',
+    },
+    {
+      label: 'Service Worker',
+      value: pwa.swStatus.replace('-', ' '),
+      tone: pwa.swStatus === 'active' ? 'success' : pwa.swStatus === 'error' ? 'danger' : 'accent',
+    },
+    {
+      label: 'Offline Queue',
+      value: `${outbox.entries.length} queued`,
+      tone: outbox.entries.length > 0 ? 'warning' : 'success',
+    },
+    {
+      label: 'Wake Lock',
+      value: wakeLockSupported ? 'Supported' : 'Unavailable',
+      tone: wakeLockSupported ? 'success' : 'accent',
+    },
+  ]
+
   return (
-    <div className="studio-page">
-      <div className="document-heading">
-        <h1 className="font-display text-[32px] leading-none tracking-[-0.02em] text-text-primary mb-1.5">
-          About Echo
-        </h1>
-        <p className="text-sm text-text-tertiary">About this build</p>
-      </div>
+    <>
+      <header className="page-header">
+        <div>
+          <p className="eyebrow">App preferences</p>
+          <h1 className="page-title">Settings.</h1>
+        </div>
+      </header>
 
-      <div className="about-section">
-        <div className="bg-surface border border-border rounded-md p-5 mb-4">
-          <h2 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-text-tertiary mb-4">
-            Pipeline status
-          </h2>
-          <ul className="space-y-3">
-            {pipeline.map(({ stage, live }) => (
-              <li key={stage} className="flex items-start gap-2.5 text-sm">
-                <span
-                  className={`w-1.5 h-1.5 rounded-full flex-shrink-0 mt-[7px] ${
-                    live ? 'bg-success' : 'bg-warning'
-                  }`}
-                />
-                <span className="text-text-secondary leading-relaxed">
-                  {stage}
-                </span>
-              </li>
-            ))}
-          </ul>
-          <p className="text-[11px] text-text-tertiary mt-4 leading-relaxed">
-            Recordings, transcript edits, and generated outputs are saved on the
-            server.
-          </p>
+      <OutboxBanner />
+
+      <section
+        className="glass-card glass-card-featured"
+        style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 16 }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 8,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <IconPhone size={18} />
+            <strong style={{ fontSize: 15 }}>Install Echo as an app</strong>
+          </div>
+          <span className={`status-chip ${pwa.isStandalone ? 'success' : 'accent'}`}>
+            <span className="dot" aria-hidden="true" />
+            {pwa.isStandalone ? 'Installed' : 'Browser tab'}
+          </span>
         </div>
 
-        <div className="bg-surface border border-border rounded-md p-5">
-          <h2 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-text-tertiary mb-3">
-            About
-          </h2>
-          <p className="text-sm text-text-secondary leading-relaxed">
-            Echo turns spoken audio into polished, structured text. Record,
-            transcribe, review, and refine into a blog post, interview, notes,
-            or news brief.
-          </p>
-        </div>
-      </div>
-    </div>
+        <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: 13 }}>
+          {pwa.isStandalone
+            ? 'Running in standalone PWA mode with offline draft recovery.'
+            : pwa.isIos
+              ? 'Tap Share in Safari and choose “Add to Home Screen” to install.'
+              : 'Install Echo from your browser for standalone window launch and offline capture.'}
+        </p>
+
+        {(pwa.canInstall || pwa.swStatus === 'update-ready') && (
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 2 }}>
+            {pwa.canInstall && (
+              <Button size="sm" onClick={() => void pwa.install()}>
+                <IconDownload size={14} />
+                Install Echo
+              </Button>
+            )}
+            {pwa.swStatus === 'update-ready' && (
+              <Button variant="secondary" size="sm" onClick={pwa.applyUpdate}>
+                <IconRefresh size={14} />
+                Apply update
+              </Button>
+            )}
+          </div>
+        )}
+      </section>
+
+      <section className="status-tiles-grid" aria-label="App diagnostics">
+        {metrics.map((item) => (
+          <div key={item.label} className="glass-card status-tile">
+            <span className="status-tile-label">{item.label}</span>
+            <div className="status-tile-value">
+              <span className={`status-dot-inline ${item.tone}`} aria-hidden="true" />
+              <span style={{ textTransform: 'capitalize' }}>{item.value}</span>
+            </div>
+          </div>
+        ))}
+      </section>
+    </>
   )
 }

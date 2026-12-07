@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { useNavigate, useParams } from '@tanstack/react-router'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  getRecording,
   deleteRecording,
+  getRecording,
   retryTranscription,
 } from '../api/recordings'
 import { clearRecordingStorage } from '../lib/storage'
+import { formatBytes, formatContentType } from '../lib/format'
 import WorkflowSteps from '../components/WorkflowSteps'
 import StatusBadge from '../components/StatusBadge'
 import TranscriptEditor from '../components/TranscriptEditor'
@@ -14,11 +15,11 @@ import {
   Button,
   ConfirmDialog,
   IconAlert,
+  IconRefresh,
   IconSparkle,
   IconTrash,
   Spinner,
 } from '../components/ui'
-import { formatBytes, formatContentType } from '../lib/format'
 
 export default function ReviewPage() {
   const { recordingId } = useParams({ from: '/recordings/$recordingId' })
@@ -63,66 +64,118 @@ export default function ReviewPage() {
     recording?.status === 'pending' || recording?.status === 'transcribing'
 
   return (
-    <div className="studio-page">
-      <header className="document-heading">
+    <>
+      <header className="page-header">
         <div>
-          <p className="eyebrow">Your recording</p>
-          <h1>{recording?.title ?? recording?.fileName ?? 'Recording'}</h1>
+          <p className="eyebrow">Transcript review</p>
+          <h1 className="page-title">
+            {recording?.title ?? recording?.fileName ?? 'Recording'}
+          </h1>
           {recording && (
-            <div className="document-meta">
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                gap: 10,
+                marginTop: 8,
+                fontFamily: 'var(--font-mono)',
+                fontSize: 12,
+                color: 'var(--text-secondary)',
+              }}
+            >
               <span>{formatBytes(recording.fileSizeBytes)}</span>
+              <span aria-hidden="true">·</span>
               <span>{formatContentType(recording.contentType)}</span>
               <StatusBadge status={recording.status} />
             </div>
           )}
         </div>
-        <div className="document-actions">
-          <Button variant="ghost" onClick={() => navigate({ to: '/' })}>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Button variant="ghost" size="sm" onClick={() => navigate({ to: '/' })}>
             All recordings
           </Button>
           <Button
             variant="ghost"
-            onClick={() => setConfirmDelete(true)}
+            size="sm"
+            iconOnly
             disabled={!recording}
             aria-label="Delete recording"
+            onClick={() => setConfirmDelete(true)}
           >
-            <IconTrash />
+            <IconTrash size={16} />
           </Button>
         </div>
       </header>
+
       <WorkflowSteps stage="review" />
+
       {isLoading && (
-        <div className="document-message" role="status">
+        <div
+          className="glass-card"
+          role="status"
+          style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, padding: 36 }}
+        >
           <Spinner />
-          Loading recording…
+          <span>Loading recording…</span>
         </div>
       )}
+
       {isError && (
-        <div className="document-message">
-          <p>Failed to load recording.</p>
-          <Button variant="secondary" onClick={() => refetch()}>
+        <div
+          className="glass-card"
+          role="alert"
+          style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, padding: 36 }}
+        >
+          <p style={{ margin: 0, fontWeight: 700 }}>Failed to load recording.</p>
+          <Button variant="secondary" onClick={() => void refetch()}>
             Try again
           </Button>
         </div>
       )}
+
       {recording && (
         <div className="document-grid">
-          <section className="document-paper" aria-label="Transcript review">
-            <div className="paper-heading">
+          <section className="glass-card" aria-label="Transcript review">
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginBottom: 14,
+              }}
+            >
               <span className="eyebrow">The transcript</span>
-              <span>Make it sound like you.</span>
+              <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+                Rev. {recording.transcriptRevision}
+              </span>
             </div>
+
             {isProcessing && (
-              <div className="document-message" role="status">
+              <div
+                role="status"
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  textAlign: 'center',
+                  gap: 10,
+                  padding: '36px 16px',
+                }}
+              >
                 <Spinner />
-                <p>
+                <p style={{ margin: 0, fontWeight: 700 }}>
                   {recording.status === 'pending'
                     ? 'Waiting to process…'
                     : 'Transcribing your recording…'}
                 </p>
-                <p>You can leave this page and come back.</p>
+                <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: 13 }}>
+                  You can safely close or navigate away — Echo updates automatically.
+                </p>
               </div>
             )}
+
             {recording.status === 'transcribed' &&
               (recording.transcribedText ? (
                 <TranscriptEditor
@@ -133,38 +186,51 @@ export default function ReviewPage() {
                   revision={recording.transcriptRevision}
                 />
               ) : (
-                <div className="document-message">
-                  Transcription finished but returned no text. The audio may be
-                  silent.
-                </div>
+                <p style={{ color: 'var(--text-secondary)' }}>
+                  Transcription finished but returned no text. The audio may be silent.
+                </p>
               ))}
+
             {retry.error && (
-              <p role="alert" className="error-message">
+              <div role="alert" className="alert-banner danger" style={{ marginTop: 12 }}>
                 {retry.error.message}
-              </p>
+              </div>
             )}
+
             {recording.status === 'failed' && (
-              <div className="document-message">
-                <IconAlert />
-                <p>
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  textAlign: 'center',
+                  gap: 12,
+                  padding: '28px 16px',
+                }}
+              >
+                <IconAlert size={28} />
+                <p style={{ margin: 0, maxWidth: 420, color: 'var(--text-secondary)' }}>
                   {recording.failureReason ??
                     'Transcription failed. You can retry using the saved audio.'}
                 </p>
-                <Button
-                  disabled={retry.isPending}
-                  onClick={() => retry.mutate()}
-                >
+                <Button disabled={retry.isPending} onClick={() => retry.mutate()}>
+                  {retry.isPending ? <Spinner /> : <IconRefresh size={15} />}
                   Retry transcription
                 </Button>
               </div>
             )}
           </section>
-          <aside className="refinement-rail">
-            <span className="eyebrow">Next chapter</span>
-            <h2>Give it a shape.</h2>
-            <p>
-              Turn your reviewed words into notes, a blog post, an interview, or
-              a news brief.
+
+          <aside
+            className="glass-card glass-card-featured"
+            style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+          >
+            <span className="eyebrow">Next step</span>
+            <h2 style={{ margin: 0, fontSize: 20, fontWeight: 800, letterSpacing: '-0.03em' }}>
+              Shape it with AI.
+            </h2>
+            <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: 13.5 }}>
+              Turn your reviewed transcript into structured notes, a blog post, an interview, or a news brief.
             </p>
             <Button
               disabled={
@@ -180,18 +246,22 @@ export default function ReviewPage() {
               <IconSparkle size={16} />
               Refine with AI
             </Button>
-            <p>Your edits are saved before moving on.</p>
+            <p style={{ margin: 0, fontSize: 12, color: 'var(--text-tertiary)' }}>
+              Your edits are saved before navigating.
+            </p>
           </aside>
         </div>
       )}
+
       <ConfirmDialog
         open={confirmDelete}
         title="Delete recording?"
         message="This permanently deletes the recording, its transcript, and generated outputs. This can't be undone."
+        confirmLabel="Delete"
         loading={isDeleting}
         onConfirm={() => remove()}
         onCancel={() => setConfirmDelete(false)}
       />
-    </div>
+    </>
   )
 }

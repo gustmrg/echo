@@ -3,6 +3,7 @@ export type OutputFormat = 'blog' | 'interview' | 'notes' | 'news'
 export interface FormatInfo {
   id: OutputFormat
   name: string
+  shortLabel: string
   description: string
 }
 
@@ -10,22 +11,26 @@ export const FORMATS: FormatInfo[] = [
   {
     id: 'blog',
     name: 'Blog Post',
-    description: 'A publishable article with intro, body, and conclusion — your voice, polished.',
+    shortLabel: 'Publishable article',
+    description: 'Structured article with intro, flow, and conclusion while keeping your natural voice.',
   },
   {
     id: 'interview',
     name: 'Interview',
-    description: 'Dialog format that preserves each speaker\u2019s personality.',
+    shortLabel: 'Dialog & Q&A',
+    description: 'Clean conversation format that preserves each speaker’s tone and personality.',
   },
   {
     id: 'notes',
     name: 'Notes',
-    description: 'Clean, organized capture of key points with minimal structure.',
+    shortLabel: 'Organized points',
+    description: 'Clear, scannable capture of key thoughts without forcing formal prose.',
   },
   {
     id: 'news',
     name: 'News Brief',
-    description: 'Factual summary with clear highlights and bullet points.',
+    shortLabel: 'Factual summary',
+    description: 'Crisp highlights and bullet points arranged for quick reading.',
   },
 ]
 
@@ -35,4 +40,3 @@ export const FORMAT_LABELS: Record<OutputFormat, string> = {
   notes: 'Notes',
   news: 'News Brief',
 }
-

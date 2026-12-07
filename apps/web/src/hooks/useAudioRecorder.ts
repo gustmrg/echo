@@ -1,8 +1,16 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
 
-type RecorderState = 'idle' | 'recording' | 'paused'
+export type RecorderState = 'idle' | 'recording' | 'paused'
 
 const LEVEL_BARS = 24
+const SILENCE = new Array<number>(LEVEL_BARS).fill(0)
+
+const PREFERRED_MIME_TYPES = [
+  'audio/webm;codecs=opus',
+  'audio/webm',
+  'audio/mp4',
+  'audio/ogg;codecs=opus',
+]
 
 export interface UseAudioRecorderReturn {
   state: RecorderState
@@ -16,7 +24,12 @@ export interface UseAudioRecorderReturn {
   discard: () => void
 }
 
-const SILENCE = new Array<number>(LEVEL_BARS).fill(0)
+function pickSupportedMimeType(): string | undefined {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+    return undefined
+  }
+  return PREFERRED_MIME_TYPES.find((type) => MediaRecorder.isTypeSupported(type))
+}
 
 export function useAudioRecorder(): UseAudioRecorderReturn {
   const [state, setState] = useState<RecorderState>('idle')
@@ -51,17 +64,16 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
     }
   }, [stopLevelLoop])
 
-  // Release mic, timer, and audio graph on unmount regardless of state
   useEffect(() => {
     return () => {
       if (timer.current) clearInterval(timer.current)
-      stream.current?.getTracks().forEach(t => t.stop())
+      stream.current?.getTracks().forEach((t) => t.stop())
       teardownAudioGraph()
     }
   }, [teardownAudioGraph])
 
   function startTimer() {
-    timer.current = setInterval(() => setElapsedSeconds(s => s + 1), 1000)
+    timer.current = setInterval(() => setElapsedSeconds((s) => s + 1), 1000)
   }
 
   function stopTimer() {
@@ -72,7 +84,7 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
   }
 
   function stopTracks() {
-    stream.current?.getTracks().forEach(t => t.stop())
+    stream.current?.getTracks().forEach((t) => t.stop())
     stream.current = null
   }
 
@@ -83,12 +95,11 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
     const tick = () => {
       node.getByteFrequencyData(data)
       const next: number[] = []
-      const step = Math.floor(data.length / LEVEL_BARS)
+      const step = Math.max(1, Math.floor(data.length / LEVEL_BARS))
       for (let i = 0; i < LEVEL_BARS; i++) {
-        // Average a slice of the spectrum and normalize to 0–1
         let sum = 0
-        for (let j = 0; j < step; j++) sum += data[i * step + j]
-        next.push(Math.min(1, sum / step / 180))
+        for (let j = 0; j < step; j++) sum += data[i * step + j] ?? 0
+        next.push(Math.min(1, sum / step / 170))
       }
       setLevels(next)
       raf.current = requestAnimationFrame(tick)
@@ -101,38 +112,38 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
     starting.current = true
     finalization.current = null
     try {
-    const s = await navigator.mediaDevices.getUserMedia({ audio: true })
-    stream.current = s
+      const s = await navigator.mediaDevices.getUserMedia({ audio: true })
+      stream.current = s
 
-    // Input-level metering (not connected to destination — analysis only)
-    audioCtx.current = new AudioContext()
-    analyser.current = audioCtx.current.createAnalyser()
-    analyser.current.fftSize = 128
-    analyser.current.smoothingTimeConstant = 0.75
-    audioCtx.current.createMediaStreamSource(s).connect(analyser.current)
+      if (typeof AudioContext !== 'undefined') {
+        audioCtx.current = new AudioContext()
+        analyser.current = audioCtx.current.createAnalyser()
+        analyser.current.fftSize = 128
+        analyser.current.smoothingTimeConstant = 0.75
+        audioCtx.current.createMediaStreamSource(s).connect(analyser.current)
+      }
 
-    const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-      ? 'audio/webm;codecs=opus'
-      : undefined
+      const mimeType = pickSupportedMimeType()
+      const mr = new MediaRecorder(s, mimeType ? { mimeType } : undefined)
+      recorder.current = mr
+      chunks.current = []
 
-    const mr = new MediaRecorder(s, mimeType ? { mimeType } : undefined)
-    recorder.current = mr
-    chunks.current = []
+      mr.ondataavailable = (event) => {
+        if (event.data.size > 0) chunks.current.push(event.data)
+      }
 
-    mr.ondataavailable = (e) => {
-      if (e.data.size > 0) chunks.current.push(e.data)
-    }
-
-    mr.start(100)
-    setState('recording')
-    startTimer()
-    startLevelLoop()
+      mr.start(100)
+      setState('recording')
+      startTimer()
+      startLevelLoop()
     } catch (error) {
       stopTracks()
       teardownAudioGraph()
       recorder.current = null
       throw error
-    } finally { starting.current = false }
+    } finally {
+      starting.current = false
+    }
   }
 
   function pause() {
