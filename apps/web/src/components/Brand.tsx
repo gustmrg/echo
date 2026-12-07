@@ -1,11 +1,11 @@
 export default function Brand() {
   return (
-    <span className="echo-brand">
-      <span className="brand-mark" aria-hidden="true">
-        <b />
-        <b />
-        <b />
-        <b />
+    <span className="breeze-brand">
+      <span className="brand-bars" aria-hidden="true">
+        <i style={{ height: 10 }} />
+        <i style={{ height: 22 }} />
+        <i style={{ height: 16 }} />
+        <i style={{ height: 8 }} />
       </span>
       echo
     </span>

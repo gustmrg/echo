@@ -1,12 +1,15 @@
-/** Decorative brand motif, never presented as the recording's actual waveform. */
-export default function Waveform() {
+const HEIGHTS = [30, 56, 82, 46, 94, 68, 100, 62, 84, 52, 74, 90, 58, 38, 66, 78, 42, 28]
+
+export default function Waveform({ litCount = 11 }: { litCount?: number }) {
   return (
-    <div className="waveform" aria-hidden="true">
-      {Array.from({ length: 28 }, (_, i) => (
+    <div className="waveform-bars" aria-hidden="true">
+      {HEIGHTS.map((h, index) => (
         <span
-          key={i}
+          key={index}
+          className="waveform-bar"
           style={{
-            height: `${Math.round(15 + Math.abs(Math.sin(i * 1.83) * Math.cos(i * 0.38)) * 80)}%`,
+            height: `${Math.round(h * 0.4)}px`,
+            opacity: index < litCount ? 0.96 : 0.3,
           }}
         />
       ))}

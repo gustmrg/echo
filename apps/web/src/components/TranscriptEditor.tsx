@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { readDraft, writeDraft, clearDraft } from '../lib/storage'
-import { saveTranscript } from '../api/recordings'
-import { TranscriptSession } from '../lib/transcript-session'
 import { useBlocker } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
-import { IconRedo, IconUndo } from './ui'
+import { saveTranscript } from '../api/recordings'
+import { clearDraft, readDraft, writeDraft } from '../lib/storage'
+import { TranscriptSession } from '../lib/transcript-session'
+import { wordCount } from '../lib/format'
+import { Button, IconRedo, IconUndo } from './ui'
 
 interface TranscriptEditorProps {
   recordingId: string
@@ -16,21 +17,41 @@ interface TranscriptEditorProps {
 const HISTORY_LIMIT = 100
 const COALESCE_MS = 600
 
-export default function TranscriptEditor({ recordingId, original, editedText, revision }: TranscriptEditorProps) {
+export default function TranscriptEditor({
+  recordingId,
+  original,
+  editedText,
+  revision,
+}: TranscriptEditorProps) {
   const queryClient = useQueryClient()
-  const [session] = useState(() => new TranscriptSession(editedText ?? original, revision, async (value, expected) => {
-    const recording = await saveTranscript(recordingId, value, expected)
-    queryClient.setQueryData(['recordings', recordingId], recording)
-    return recording.transcriptRevision
-  }, readDraft(recordingId, revision)))
+  const [session] = useState(
+    () =>
+      new TranscriptSession(
+        editedText ?? original,
+        revision,
+        async (value, expected) => {
+          const recording = await saveTranscript(recordingId, value, expected)
+          queryClient.setQueryData(['recordings', recordingId], recording)
+          return recording.transcriptRevision
+        },
+        readDraft(recordingId, revision),
+      ),
+  )
+
   const [text, updateText] = useState(session.text)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [past, setPast] = useState<string[]>([])
+  const [future, setFuture] = useState<string[]>([])
+  const lastPush = useRef(0)
+  const areaRef = useRef<HTMLTextAreaElement | null>(null)
+
   function setText(value: string) {
     session.edit(value)
     writeDraft(recordingId, value, session.revision)
     updateText(value)
   }
+
   async function flush() {
     setSaving(true)
     try {
@@ -39,43 +60,50 @@ export default function TranscriptEditor({ recordingId, original, editedText, re
       setSaveError(null)
     } catch (error) {
       writeDraft(recordingId, session.text, session.revision)
-      setSaveError(error instanceof Error ? error.message : 'Could not save transcript.')
+      setSaveError(
+        error instanceof Error ? error.message : 'Could not save transcript.',
+      )
       throw error
-    } finally { setSaving(false) }
+    } finally {
+      setSaving(false)
+    }
   }
+
   useBlocker({
     shouldBlockFn: async () => {
-      try { await flush(); return false } catch { return true }
+      try {
+        await flush()
+        return false
+      } catch {
+        return true
+      }
     },
     enableBeforeUnload: () => session.dirty,
   })
-  const [past, setPast] = useState<string[]>([])
-  const [future, setFuture] = useState<string[]>([])
-  const lastPush = useRef(0)
-  const areaRef = useRef<HTMLTextAreaElement | null>(null)
 
   const isEdited = text !== original
-  const words = text.trim() ? text.trim().split(/\s+/).length : 0
+  const words = wordCount(text)
 
-  // Auto-grow the textarea to fit its content
   useEffect(() => {
     const el = areaRef.current
     if (!el) return
     el.style.height = 'auto'
-    el.style.height = `${el.scrollHeight}px`
+    el.style.height = `${Math.max(240, el.scrollHeight)}px`
   }, [text])
 
   useEffect(() => {
-    const timer = setTimeout(() => { void flush().catch(() => {}) }, 500)
+    const timer = setTimeout(() => {
+      void flush().catch(() => {})
+    }, 500)
     return () => clearTimeout(timer)
-    // The session is stable; text changes schedule saving.
+    // Session instance is stable per recording; text changes trigger save.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text])
 
   function commit(next: string) {
     const now = Date.now()
     if (now - lastPush.current > COALESCE_MS) {
-      setPast((p) => [...p.slice(-(HISTORY_LIMIT - 1)), text])
+      setPast((prev) => [...prev.slice(-(HISTORY_LIMIT - 1)), text])
     }
     lastPush.current = now
     setFuture([])
@@ -110,37 +138,48 @@ export default function TranscriptEditor({ recordingId, original, editedText, re
     if (e.key.toLowerCase() === 'z' && !e.shiftKey) {
       e.preventDefault()
       undo()
-    } else if ((e.key.toLowerCase() === 'z' && e.shiftKey) || e.key.toLowerCase() === 'y') {
+    } else if (
+      (e.key.toLowerCase() === 'z' && e.shiftKey) ||
+      e.key.toLowerCase() === 'y'
+    ) {
       e.preventDefault()
       redo()
     }
   }
 
-  const toolBtn =
-    'p-1.5 rounded-sm text-text-tertiary hover:text-text-primary hover:bg-surface-hover transition-colors disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-text-tertiary'
-
   return (
-    <div className="flex flex-col">
-      {/* Toolbar */}
-      <div className="flex items-center gap-1 mb-2">
-        <button onClick={undo} disabled={past.length === 0} aria-label="Undo" title="Undo (Ctrl+Z)" className={toolBtn}>
-          <IconUndo />
-        </button>
-        <button onClick={redo} disabled={future.length === 0} aria-label="Redo" title="Redo (Ctrl+Shift+Z)" className={toolBtn}>
-          <IconRedo />
-        </button>
-        <div className="flex-1" />
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <Button
+          variant="ghost"
+          size="sm"
+          iconOnly
+          disabled={past.length === 0}
+          aria-label="Undo"
+          title="Undo (Ctrl+Z)"
+          onClick={undo}
+        >
+          <IconUndo size={15} />
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          iconOnly
+          disabled={future.length === 0}
+          aria-label="Redo"
+          title="Redo (Ctrl+Shift+Z)"
+          onClick={redo}
+        >
+          <IconRedo size={15} />
+        </Button>
+        <div style={{ flex: 1 }} />
         {isEdited && (
-          <button
-            onClick={reset}
-            className="text-xs font-medium text-text-tertiary hover:text-accent transition-colors"
-          >
+          <Button variant="ghost" size="sm" onClick={reset}>
             Reset to original
-          </button>
+          </Button>
         )}
       </div>
 
-      {/* Editor */}
       <textarea
         aria-label="Transcript"
         maxLength={200000}
@@ -149,22 +188,42 @@ export default function TranscriptEditor({ recordingId, original, editedText, re
         onChange={(e) => commit(e.target.value)}
         onKeyDown={handleKeyDown}
         spellCheck
-        className="transcript-editor"
+        className="transcript-textarea"
       />
 
-      {saveError && <div role="alert" className="text-sm text-accent mt-2">
-        {saveError} Your text is retained here.
-        <button onClick={() => void flush().catch(() => {})} className="underline ml-2">Retry save</button>
-      </div>}
-      {/* Footer stats */}
-      <div className="editor-stats">
+      {saveError && (
+        <div role="alert" className="alert-banner danger">
+          <span>{saveError} Your edits remain safe in this draft.</span>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void flush().catch(() => {})}
+          >
+            Retry save
+          </Button>
+        </div>
+      )}
+
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          gap: 8,
+          fontSize: 12,
+          fontFamily: 'var(--font-mono)',
+          color: 'var(--text-tertiary)',
+        }}
+      >
         <span>{words.toLocaleString()} words</span>
-        <span aria-hidden>·</span>
-        <span>{text.length.toLocaleString()} characters</span>
+        <span aria-hidden="true">·</span>
+        <span>{text.length.toLocaleString()} chars</span>
         {isEdited && (
           <>
-            <span aria-hidden>·</span>
-            <span className="text-warning">{saving ? 'Saving…' : session.dirty ? 'Unsaved changes' : 'Saved'}</span>
+            <span aria-hidden="true">·</span>
+            <span style={{ color: saving || session.dirty ? 'var(--warning)' : 'var(--success)' }}>
+              {saving ? 'Saving…' : session.dirty ? 'Unsaved changes' : 'Saved'}
+            </span>
           </>
         )}
       </div>

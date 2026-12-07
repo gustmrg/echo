@@ -1,9 +1,8 @@
 import {
-  createRouter,
-  createRoute,
   createRootRoute,
+  createRoute,
+  createRouter,
 } from '@tanstack/react-router'
-import { FORMATS, type OutputFormat } from './lib/formats'
 import Layout from './components/Layout'
 import HomePage from './routes/index'
 import RecordPage from './routes/record'
@@ -11,6 +10,9 @@ import ReviewPage from './routes/recordings.$recordingId'
 import RefinePage from './routes/recordings.$recordingId.refine'
 import OutputsPage from './routes/outputs'
 import SettingsPage from './routes/settings'
+import type { OutputFormat } from './lib/formats'
+
+const VALID_FORMATS: OutputFormat[] = ['blog', 'interview', 'notes', 'news']
 
 const rootRoute = createRootRoute({
   component: Layout,
@@ -37,20 +39,14 @@ const reviewRoute = createRoute({
 const refineRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/recordings/$recordingId/refine',
+  validateSearch: (search: Record<string, unknown>): { format?: OutputFormat } => {
+    const raw = search.format
+    if (typeof raw === 'string' && VALID_FORMATS.includes(raw as OutputFormat)) {
+      return { format: raw as OutputFormat }
+    }
+    return {}
+  },
   component: RefinePage,
-  validateSearch: (
-    search: Record<string, unknown>,
-  ): { format?: OutputFormat } => ({
-    format: FORMATS.some((f) => f.id === search.format)
-      ? (search.format as OutputFormat)
-      : undefined,
-  }),
-})
-
-const settingsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/settings',
-  component: SettingsPage,
 })
 
 const outputsRoute = createRoute({
@@ -59,13 +55,19 @@ const outputsRoute = createRoute({
   component: OutputsPage,
 })
 
+const settingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/settings',
+  component: SettingsPage,
+})
+
 const routeTree = rootRoute.addChildren([
   indexRoute,
   recordRoute,
   reviewRoute,
   refineRoute,
-  settingsRoute,
   outputsRoute,
+  settingsRoute,
 ])
 
 export const router = createRouter({ routeTree })

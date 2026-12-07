@@ -1,21 +1,29 @@
-# Echo web
+# Echo Web (Breeze Glass PWA)
 
-React/Vite frontend for capture, transcription review, and saved AI refinement.
-Use Node 24+ and pnpm 10.34.5 (the lockfile is `pnpm-lock.yaml`).
+Audio-first note-taking Progressive Web App built with React 19, Vite, Tailwind CSS v4, TanStack Router, and TanStack Query.
+
+## PWA Capabilities
+
+- **Installable standalone app** (`manifest.webmanifest` + PNG/SVG icons + app shortcuts)
+- **Offline app shell** via Service Worker (`public/sw.js`, keeping `/api/*` network-only)
+- **Offline capture outbox** backed by IndexedDB (`src/pwa/outbox.ts`) so recordings captured or imported without connectivity are persisted locally and synced with idempotency keys once online
+- **Screen Wake Lock** (`src/pwa/useWakeLock.ts`) during live recording to prevent mobile screen sleep
+- **Breeze Glass responsive shell** with desktop translucent sidebar and mobile floating glass pill navigation
+
+## Development
 
 ```bash
 pnpm install --frozen-lockfile
 pnpm dev
-pnpm test
-pnpm lint
-pnpm build
 ```
 
-Vite preserves `/api` and forwards to `http://localhost:5143`. For Docker Compose,
-use `API_PROXY_TARGET=http://localhost:8080 pnpm dev`.
+Default API proxy target is `http://localhost:8080`. Override with `API_PROXY_TARGET=http://localhost:5143 pnpm dev`.
 
-For the full-stack browser test, first run `dotnet tool restore` and
-`dotnet test apps/api/Echo.slnx` from the repository root and install worker
-dependencies. Then run `pnpm exec playwright install chromium` and
-`pnpm test:e2e` here. The harness uses temporary files, the real API and worker,
-and a local provider stub; no provider keys or paid requests are needed.
+## Verification
+
+```bash
+pnpm lint
+pnpm test
+pnpm build
+pnpm test:e2e
+```

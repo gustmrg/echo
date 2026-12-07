@@ -18,8 +18,12 @@ const resultQueue = `echo.e2e.${suffix}.results`
 const rabbitUrl = process.env.ECHO_TEST_RABBITMQ_URL || 'amqp://echo:echo-dev-only@127.0.0.1:5672'
 const endpoint = process.env.ECHO_TEST_S3_ENDPOINT || 'http://127.0.0.1:8333'
 const storageEnv = { AWS_ACCESS_KEY_ID: 'echo-dev', AWS_SECRET_ACCESS_KEY: 'echo-dev-secret', AWS_REGION: 'us-east-1' }
-const s3 = new S3Client({ endpoint, region: 'us-east-1', forcePathStyle: true,
-  credentials: { accessKeyId: storageEnv.AWS_ACCESS_KEY_ID, secretAccessKey: storageEnv.AWS_SECRET_ACCESS_KEY } })
+const s3 = new S3Client({
+  endpoint,
+  region: 'us-east-1',
+  forcePathStyle: true,
+  credentials: { accessKeyId: storageEnv.AWS_ACCESS_KEY_ID, secretAccessKey: storageEnv.AWS_SECRET_ACCESS_KEY },
+})
 await s3.send(new CreateBucketCommand({ Bucket: bucket }))
 const broker = await connect(rabbitUrl)
 broker.on('error', () => {})
@@ -42,29 +46,47 @@ const provider = createServer(async (req, res) => {
   } else if (req.url === '/chat/completions') {
     const request = JSON.parse(body)
     res.end(JSON.stringify({ model: 'test-model', choices: [{ finish_reason: 'stop', message: { content: `# Saved output\n\n${request.messages[1].content}` } }] }))
-  } else { res.statusCode = 404; res.end('{}') }
+  } else {
+    res.statusCode = 404
+    res.end('{}')
+  }
 })
-await new Promise(resolve => provider.listen(5192, '127.0.0.1', resolve))
+await new Promise((resolveListen) => provider.listen(5192, '127.0.0.1', resolveListen))
 async function stop(code = 0) {
   if (stopping) return
   stopping = true
-  await Promise.all(children.map(child => new Promise(resolve => {
-    if (child.exitCode !== null || child.signalCode !== null) return resolve()
-    child.once('exit', resolve)
-    child.kill('SIGTERM')
-    const timer = setTimeout(() => child.kill('SIGKILL'), 5000)
-    timer.unref()
-  })))
+  await Promise.all(
+    children.map(
+      (child) =>
+        new Promise((resolveExit) => {
+          if (child.exitCode !== null || child.signalCode !== null) return resolveExit()
+          child.once('exit', resolveExit)
+          child.kill('SIGTERM')
+          const timer = setTimeout(() => child.kill('SIGKILL'), 5000)
+          timer.unref()
+        }),
+    ),
+  )
   provider.close()
   try {
     const channel = await broker.createChannel()
-    for (const queue of [jobQueue, resultQueue, `${jobQueue}.invalid`, `${resultQueue}.invalid`]) await channel.deleteQueue(queue)
+    for (const queue of [jobQueue, resultQueue, `${jobQueue}.invalid`, `${resultQueue}.invalid`]) {
+      await channel.deleteQueue(queue)
+    }
     await broker.close()
     const objects = await s3.send(new ListObjectsV2Command({ Bucket: bucket }))
-    if (objects.Contents?.length) await s3.send(new DeleteObjectsCommand({ Bucket: bucket,
-      Delete: { Objects: objects.Contents.map(({ Key }) => ({ Key })) } }))
+    if (objects.Contents?.length) {
+      await s3.send(
+        new DeleteObjectsCommand({
+          Bucket: bucket,
+          Delete: { Objects: objects.Contents.map(({ Key }) => ({ Key })) },
+        }),
+      )
+    }
     await s3.send(new DeleteBucketCommand({ Bucket: bucket }))
-  } catch (error) { console.error('Test resource cleanup failed', error) }
+  } catch (error) {
+    console.error('Test resource cleanup failed', error)
+  }
   s3.destroy()
   await rm(root, { recursive: true, force: true })
   process.exit(code)
@@ -72,32 +94,58 @@ async function stop(code = 0) {
 function run(command, args, cwd, env) {
   const child = spawn(command, args, { cwd, env: { ...process.env, ...env }, stdio: 'inherit' })
   children.push(child)
-  child.on('error', error => { console.error(error); void stop(1) })
-  child.on('exit', () => { if (!stopping) void stop(1) })
+  child.on('error', (error) => {
+    console.error(error)
+    void stop(1)
+  })
+  child.on('exit', () => {
+    if (!stopping) void stop(1)
+  })
 }
 process.on('SIGTERM', () => void stop())
 process.on('SIGINT', () => void stop())
 run('dotnet', ['Echo.API/bin/Debug/net10.0/Echo.API.dll'], resolve('../api'), {
-  ASPNETCORE_ENVIRONMENT: 'Testing', ASPNETCORE_URLS: 'http://127.0.0.1:5191',
+  ASPNETCORE_ENVIRONMENT: 'Testing',
+  ASPNETCORE_URLS: 'http://127.0.0.1:5191',
   ConnectionStrings__DefaultConnection: `Data Source=${join(root, 'echo.db')}`,
-  ...storageEnv, Storage__Provider: 'S3', Storage__S3__BucketName: bucket,
-  Storage__S3__Endpoint: endpoint, Storage__S3__ForcePathStyle: 'true',
-  RabbitMQ__Url: rabbitUrl, RabbitMQ__JobQueue: jobQueue, RabbitMQ__ResultQueue: resultQueue,
+  ...storageEnv,
+  Storage__Provider: 'S3',
+  Storage__S3__BucketName: bucket,
+  Storage__S3__Endpoint: endpoint,
+  Storage__S3__ForcePathStyle: 'true',
+  RabbitMQ__Url: rabbitUrl,
+  RabbitMQ__JobQueue: jobQueue,
+  RabbitMQ__ResultQueue: resultQueue,
   RabbitMQ__PollIntervalMs: '100',
 })
 let ready = false
 for (let n = 0; n < 100; n++) {
-  try { if ((await fetch('http://127.0.0.1:5191/api/recordings')).ok) { ready = true; break } } catch { /* Starting. */ }
+  try {
+    if ((await fetch('http://127.0.0.1:5191/api/recordings')).ok) {
+      ready = true
+      break
+    }
+  } catch {
+    /* Starting. */
+  }
   await delay(100)
 }
 if (!ready) await stop(1)
 run(process.execPath, ['--import', 'tsx', 'src/main.ts'], resolve('../worker-ts'), {
-  ...storageEnv, NODE_ENV: 'test', STORAGE_PROVIDER: 's3', S3_BUCKET: bucket,
-  S3_ENDPOINT: endpoint, S3_FORCE_PATH_STYLE: 'true',
-  RABBITMQ_URL: rabbitUrl, RABBITMQ_JOB_QUEUE: jobQueue, RABBITMQ_RESULT_QUEUE: resultQueue,
-  TRANSCRIPTION_PROVIDER: 'openrouter', OPENROUTER_API_KEY: 'local-test-only',
-  OPENROUTER_BASE_URL: 'http://127.0.0.1:5192', REFINEMENT_BASE_URL: 'http://127.0.0.1:5192',
-  RABBITMQ_RETRY_MS: '100', JOB_TIMEOUT_MS: '10000',
+  ...storageEnv,
+  NODE_ENV: 'test',
+  STORAGE_PROVIDER: 's3',
+  S3_BUCKET: bucket,
+  S3_ENDPOINT: endpoint,
+  S3_FORCE_PATH_STYLE: 'true',
+  RABBITMQ_URL: rabbitUrl,
+  RABBITMQ_JOB_QUEUE: jobQueue,
+  RABBITMQ_RESULT_QUEUE: resultQueue,
+  TRANSCRIPTION_PROVIDER: 'openrouter',
+  OPENROUTER_API_KEY: 'local-test-only',
+  OPENROUTER_BASE_URL: 'http://127.0.0.1:5192',
+  REFINEMENT_BASE_URL: 'http://127.0.0.1:5192',
+  RABBITMQ_RETRY_MS: '100',
+  JOB_TIMEOUT_MS: '10000',
 })
-// Readiness includes the migration-complete API and started worker.
 createServer((_, res) => res.end('ready')).listen(5193, '127.0.0.1')

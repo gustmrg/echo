@@ -2,8 +2,10 @@ import { useRef, useState } from 'react'
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { getRecording } from '../api/recordings'
+import { createRefinement, getRefinements } from '../api/refinements'
 import { FORMATS, FORMAT_LABELS } from '../lib/formats'
 import type { OutputFormat } from '../lib/formats'
+import { wordCount } from '../lib/format'
 import WorkflowSteps from '../components/WorkflowSteps'
 import FormatCard from '../components/FormatCard'
 import OutputRenderer from '../components/OutputRenderer'
@@ -12,10 +14,10 @@ import {
   IconCheck,
   IconCopy,
   IconDownload,
+  IconRefresh,
   IconSparkle,
   Spinner,
 } from '../components/ui'
-import { createRefinement, getRefinements } from '../api/refinements'
 
 export default function RefinePage() {
   const { recordingId } = useParams({ from: '/recordings/$recordingId/refine' })
@@ -47,21 +49,23 @@ export default function RefinePage() {
     regenerate: boolean
   } | null>(null)
   const sending = useRef(false)
+
   const jobs = useQuery({
     queryKey: ['refinements', recordingId],
     queryFn: () => getRefinements(recordingId),
     refetchInterval: (query) =>
       query.state.data?.some(
-        (j) => j.status === 'created' || j.status === 'processing',
+        (job) => job.status === 'created' || job.status === 'processing',
       )
         ? 1000
         : false,
   })
+
   const currentJobs =
     jobs.data?.filter(
-      (j) => j.transcriptRevision === recording?.transcriptRevision,
+      (job) => job.transcriptRevision === recording?.transcriptRevision,
     ) ?? []
-  const selected = currentJobs.find((j) => j.format === format)
+  const selected = currentJobs.find((job) => job.format === format)
   const output = selected?.status === 'completed' ? selected.content : null
   const error = requestError ?? jobs.error?.message ?? selected?.failureReason
   const phase = !format
@@ -82,22 +86,26 @@ export default function RefinePage() {
     setFormat(fmt)
     setRequestError(null)
     setCopied(false)
+
     const cached = currentJobs.find(
-      (j) => j.format === fmt && j.status !== 'failed',
+      (job) => job.format === fmt && job.status !== 'failed',
     )
     if (!regenerate && cached) return
+
     if (
       !request.current ||
       request.current.format !== fmt ||
       request.current.revision !== recording.transcriptRevision ||
       request.current.regenerate !== regenerate
-    )
+    ) {
       request.current = {
         key: crypto.randomUUID(),
         format: fmt,
         revision: recording.transcriptRevision,
         regenerate,
       }
+    }
+
     sending.current = true
     setSubmitting(true)
     try {
@@ -110,9 +118,9 @@ export default function RefinePage() {
       )
       request.current = null
       await jobs.refetch()
-    } catch (error) {
+    } catch (err) {
       setRequestError(
-        error instanceof Error ? error.message : 'Could not queue refinement.',
+        err instanceof Error ? err.message : 'Could not queue refinement.',
       )
     } finally {
       sending.current = false
@@ -140,27 +148,30 @@ export default function RefinePage() {
     ).replace(/\.[^.]+$/, '')
     const blob = new Blob([output], { type: 'text/markdown' })
     const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `${base}-${format}.md`
-    a.click()
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${base}-${format}.md`
+    link.click()
     URL.revokeObjectURL(url)
   }
 
   const ready = recording?.status === 'transcribed' && transcript.length > 0
 
   return (
-    <div className="studio-page">
-      <header className="document-heading">
+    <>
+      <header className="page-header">
         <div>
           <p className="eyebrow">Refine & export</p>
-          <h1>
+          <h1 className="page-title">
             {recording?.title ?? recording?.fileName ?? 'Your words, refined.'}
           </h1>
-          <p className="document-meta">One thought. A few new possibilities.</p>
+          <p className="page-subtitle">
+            Pick an output format to transform your reviewed transcript without losing your original audio.
+          </p>
         </div>
         <Button
           variant="secondary"
+          size="sm"
           onClick={() =>
             navigate({
               to: '/recordings/$recordingId',
@@ -171,53 +182,84 @@ export default function RefinePage() {
           Back to transcript
         </Button>
       </header>
+
       <WorkflowSteps stage="refine" />
+
       {isLoading && (
-        <div className="document-message" role="status">
+        <div
+          className="glass-card"
+          role="status"
+          style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, padding: 36 }}
+        >
           <Spinner />
-          Loading recording…
+          <span>Loading recording…</span>
         </div>
       )}
+
       {isError && (
-        <div className="document-message">
-          <p>Failed to load recording.</p>
-          <Button onClick={() => refetch()}>Try again</Button>
+        <div
+          className="glass-card"
+          role="alert"
+          style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, padding: 36 }}
+        >
+          <p style={{ margin: 0, fontWeight: 700 }}>Failed to load recording.</p>
+          <Button onClick={() => void refetch()}>Try again</Button>
         </div>
       )}
+
       {recording && !ready && (
-        <div className="document-message">
-          This recording has no transcript yet. Wait for transcription to finish
-          before refining.
+        <div className="glass-card">
+          This recording has no transcript yet. Wait for transcription to finish before refining.
         </div>
       )}
+
       {ready && (
         <div className="document-grid">
-          <section className="document-paper">
-            <div className="paper-heading">
+          <section className="glass-card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
               <span className="eyebrow">
-                {format ? FORMAT_LABELS[format] : 'The reviewed transcript'}
+                {format ? FORMAT_LABELS[format] : 'Reviewed transcript'}
               </span>
-              <span>
-                {phase === 'done'
-                  ? 'Saved output'
-                  : 'A little clarity goes a long way.'}
+              <span className="status-chip accent" style={{ fontSize: 11 }}>
+                {phase === 'done' ? 'Saved output' : `Rev. ${recording.transcriptRevision}`}
               </span>
             </div>
+
             {jobs.isError && !format && (
-              <p role="alert" className="error-message">
-                {jobs.error.message}
-                <Button variant="ghost" onClick={() => jobs.refetch()}>
+              <div role="alert" className="alert-banner danger">
+                <span>{jobs.error.message}</span>
+                <Button variant="secondary" size="sm" onClick={() => void jobs.refetch()}>
                   Retry loading outputs
                 </Button>
-              </p>
+              </div>
             )}
+
             {phase === 'pick' && (
-              <div className="source-preview">{transcript}</div>
+              <div
+                style={{
+                  whiteSpace: 'pre-wrap',
+                  lineHeight: 1.7,
+                  color: 'var(--text-secondary)',
+                  fontSize: 14.5,
+                }}
+              >
+                {transcript}
+              </div>
             )}
+
             {phase === 'processing' && (
-              <div className="document-message">
-                <IconSparkle className="animate-pulse-dot" />
-                <p role="status">
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  textAlign: 'center',
+                  gap: 12,
+                  padding: '36px 16px',
+                }}
+              >
+                <IconSparkle size={26} />
+                <p role="status" style={{ margin: 0, fontWeight: 700 }}>
                   {submitting
                     ? 'Queuing refinement…'
                     : selected?.status === 'created'
@@ -225,73 +267,93 @@ export default function RefinePage() {
                       : 'Refining your transcript…'}
                 </p>
                 <Spinner />
-                <p>You can come back when it’s ready.</p>
+                <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
+                  You can come back when it’s ready.
+                </p>
               </div>
             )}
+
             {phase === 'error' && format && (
-              <div className="document-message">
-                <p role="alert">{error ?? 'Refinement failed.'}</p>
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: 12,
+                  padding: '28px 16px',
+                }}
+              >
+                <p role="alert" style={{ margin: 0, color: 'var(--danger)', fontWeight: 600 }}>
+                  {error ?? 'Refinement failed.'}
+                </p>
                 <Button onClick={() => void runRefine(format, true)}>
+                  <IconRefresh size={15} />
                   Retry
                 </Button>
               </div>
             )}
+
             {phase === 'done' && format && output && (
               <>
-                <div className="document-output">
-                  <OutputRenderer content={output} />
+                <OutputRenderer content={output} />
+                <div
+                  style={{
+                    fontSize: 12,
+                    fontFamily: 'var(--font-mono)',
+                    color: 'var(--text-tertiary)',
+                    paddingTop: 10,
+                    borderTop: '1px solid var(--glass-border)',
+                  }}
+                >
+                  {wordCount(output).toLocaleString()} words · Saved with revision{' '}
+                  {recording.transcriptRevision}
                 </div>
-                <div className="editor-stats">
-                  {output.trim().split(/\s+/).length.toLocaleString()} words ·
-                  Saved with this transcript
-                </div>
-                <div className="output-actions">
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                   <Button onClick={() => void copyOutput()}>
-                    {copied ? <IconCheck size={16} /> : <IconCopy size={16} />}
+                    {copied ? <IconCheck size={15} /> : <IconCopy size={15} />}
                     {copied ? 'Copied' : 'Copy'}
                   </Button>
                   <Button variant="secondary" onClick={downloadOutput}>
-                    <IconDownload size={16} />
+                    <IconDownload size={15} />
                     Download .md
                   </Button>
                   <Button
                     variant="ghost"
                     onClick={() => void runRefine(format, true)}
                   >
+                    <IconRefresh size={15} />
                     Regenerate
                   </Button>
                 </div>
               </>
             )}
           </section>
-          <aside className="refinement-rail">
-            <span className="eyebrow">Make something of it</span>
-            <h2>Give it a shape.</h2>
-            <p>
-              Choose a format to create an output, or open one you’ve already
-              made.
-            </p>
+
+          <aside className="glass-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <span className="eyebrow">Output formats</span>
+            <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800 }}>
+              Choose a shape
+            </h2>
             <div className="format-grid">
-              {FORMATS.map((f) => (
+              {FORMATS.map((item) => (
                 <FormatCard
-                  key={f.id}
-                  format={f}
-                  selected={format === f.id}
+                  key={item.id}
+                  format={item}
+                  selected={format === item.id}
                   disabled={submitting || jobs.isLoading}
                   cached={currentJobs.some(
-                    (j) => j.format === f.id && j.status === 'completed',
+                    (job) => job.format === item.id && job.status === 'completed',
                   )}
-                  onSelect={() => void runRefine(f.id)}
+                  onSelect={() => void runRefine(item.id)}
                 />
               ))}
             </div>
-            <p>
-              Outputs are saved with the reviewed transcript. AI can make
-              mistakes; give the result a read.
+            <p style={{ margin: 0, fontSize: 12, color: 'var(--text-tertiary)' }}>
+              Outputs always stay tied to the transcript revision that produced them.
             </p>
           </aside>
         </div>
       )}
-    </div>
+    </>
   )
 }

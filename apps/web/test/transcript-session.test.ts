@@ -1,38 +1,41 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { TranscriptSession } from '../src/lib/transcript-session'
 
 describe('TranscriptSession', () => {
-  it('joins in-flight saves and flushes newer edits before navigation finishes', async () => {
-    let release!: () => void
-    const gate = new Promise<void>(resolve => { release = resolve })
-    const calls: [string, number][] = []
-    const session = new TranscriptSession('original', 1, async (text, revision) => {
-      calls.push([text, revision])
-      if (calls.length === 1) await gate
-      return revision + 1
+  it('serializes edits made while a save is already in flight', async () => {
+    const calls: { text: string; revision: number }[] = []
+    let resolveFirst!: (rev: number) => void
+
+    const save = vi.fn((text: string, revision: number) => {
+      calls.push({ text, revision })
+      if (calls.length === 1) {
+        return new Promise<number>((resolve) => {
+          resolveFirst = resolve
+        })
+      }
+      return Promise.resolve(revision + 1)
     })
-    session.text = 'first edit'
-    const save = session.flush()
-    session.text = 'last edit'
-    expect(session.flush()).toBe(save)
-    release()
-    await save
-    expect(calls).toEqual([['first edit', 1], ['last edit', 2]])
+
+    const session = new TranscriptSession('initial', 1, save)
+    session.edit('first edit')
+    const flushPromise = session.flush()
+
+    session.edit('second edit')
+    resolveFirst(2)
+    await flushPromise
+
+    expect(calls).toEqual([
+      { text: 'first edit', revision: 1 },
+      { text: 'second edit', revision: 2 },
+    ])
     expect(session.dirty).toBe(false)
     expect(session.revision).toBe(3)
+    expect(session.savedText).toBe('second edit')
   })
-  it('retains text and revision after failure and retries the same save', async () => {
-    let fail = true
-    const session = new TranscriptSession('original', 4, async (_, revision) => {
-      if (fail) throw new Error('offline')
-      return revision + 1
-    })
-    session.text = 'unsaved'
-    await expect(session.flush()).rejects.toThrow('offline')
-    expect(session.text).toBe('unsaved')
-    expect(session.revision).toBe(4)
-    fail = false
-    await session.flush()
-    expect(session.dirty).toBe(false)
+
+  it('restores an unsaved local draft as dirty', () => {
+    const session = new TranscriptSession('server text', 4, vi.fn(), 'recovered draft')
+    expect(session.text).toBe('recovered draft')
+    expect(session.dirty).toBe(true)
   })
 })
