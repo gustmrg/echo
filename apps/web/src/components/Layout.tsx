@@ -35,7 +35,7 @@ export default function Layout() {
       : pathname === '/outputs'
         ? 'Saved outputs'
         : pathname === '/settings'
-          ? 'PWA & settings'
+          ? 'Settings'
           : 'Library'
 
   const pendingCount = outbox.entries.length
@@ -101,7 +101,7 @@ export default function Layout() {
           >
             <span className="sidebar-link-main">
               <IconSettings size={17} />
-              <span>PWA & status</span>
+              <span>Settings</span>
             </span>
             {pendingCount > 0 && <span className="nav-badge">{pendingCount}</span>}
           </Link>
@@ -238,7 +238,7 @@ export default function Layout() {
             inactiveProps={{ className: 'pill-link' }}
           >
             <IconSettings size={18} />
-            <span>PWA</span>
+            <span>Settings</span>
           </Link>
         </nav>
       </div>
