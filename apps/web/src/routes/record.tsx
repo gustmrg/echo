@@ -70,7 +70,7 @@ export default function RecordPage() {
   const outbox = useOfflineOutbox()
   const { state, elapsedSeconds, levels, start, pause, resume, stop, discard } =
     useAudioRecorder()
-  const wakeLock = useWakeLock(state === 'recording')
+  useWakeLock(state === 'recording')
 
   const [micError, setMicError] = useState<string | null>(null)
   const [importError, setImportError] = useState<string | null>(null)
@@ -259,22 +259,14 @@ export default function RecordPage() {
 
       {mode === 'record' ? (
         <section className="glass-card recorder-stage" aria-label="Voice recorder">
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center' }}>
-            <span className={`status-chip ${wakeLock.active ? 'success' : 'accent'}`}>
-              <span className="dot" aria-hidden="true" />
-              {wakeLock.active
-                ? 'Screen Wake Lock active'
-                : wakeLock.supported
-                  ? 'Wake Lock ready'
-                  : 'Local IndexedDB recovery'}
-            </span>
-            {!online && (
+          {!online && (
+            <div style={{ display: 'flex', justifyContent: 'center' }}>
               <span className="status-chip warning">
                 <span className="dot" aria-hidden="true" />
                 Offline · will queue locally
               </span>
-            )}
-          </div>
+            </div>
+          )}
 
           <div>
             <div className="recorder-timer" aria-live="off">
