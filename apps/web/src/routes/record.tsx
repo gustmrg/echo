@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { useNavigate, useBlocker } from '@tanstack/react-router'
+import { useNavigate, useBlocker, useSearch } from '@tanstack/react-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useAudioRecorder } from '../hooks/useAudioRecorder'
 import { createRecording } from '../api/recordings'
@@ -8,7 +8,6 @@ import { useWakeLock } from '../pwa/useWakeLock'
 import { useOnlineStatus } from '../pwa/usePwaInstall'
 import { useOfflineOutbox } from '../pwa/useOfflineOutbox'
 import { triggerAudioDownload } from '../pwa/outbox'
-import WorkflowSteps from '../components/WorkflowSteps'
 import {
   Button,
   IconDownload,
@@ -21,6 +20,8 @@ import {
   IconUpload,
   Spinner,
 } from '../components/ui'
+
+type CaptureMode = 'record' | 'upload'
 
 const MAX_SECONDS = 30 * 60
 const MAX_FILE_BYTES = 25 * 1024 * 1024
@@ -61,6 +62,9 @@ function validateImport(file: File): string | null {
 
 export default function RecordPage() {
   const navigate = useNavigate()
+  const { mode: requestedMode } = useSearch({ from: '/record' })
+  const mode: CaptureMode = requestedMode ?? 'record'
+
   const queryClient = useQueryClient()
   const online = useOnlineStatus()
   const outbox = useOfflineOutbox()
@@ -76,6 +80,12 @@ export default function RecordPage() {
   const [finalizing, setFinalizing] = useState(false)
   const finishing = useRef(false)
   const fileInput = useRef<HTMLInputElement | null>(null)
+
+  function setMode(next: CaptureMode) {
+    if (next === mode) return
+    if (state !== 'idle') return
+    void navigate({ to: '/record', search: { mode: next }, replace: true })
+  }
 
   useBlocker({
     shouldBlockFn: () =>
@@ -164,7 +174,7 @@ export default function RecordPage() {
       await start()
     } catch {
       setMicError(
-        'Microphone access was blocked or unavailable. Allow microphone permissions or import an audio file instead.',
+        'Microphone access was blocked or unavailable. Allow microphone permissions or switch to Upload file.',
       )
     }
   }
@@ -174,6 +184,9 @@ export default function RecordPage() {
     setImportError(null)
     setMicError(null)
     resetUpload()
+    if (mode !== 'upload') {
+      void navigate({ to: '/record', search: { mode: 'upload' }, replace: true })
+    }
     const problem = validateImport(file)
     if (problem) {
       setImportError(problem)
@@ -196,20 +209,55 @@ export default function RecordPage() {
   }
 
   return (
-    <>
-      <header className="page-header">
+    <div className="capture-shell">
+      <header className="capture-header">
         <div>
-          <p className="eyebrow">Audio capture studio</p>
-          <h1 className="page-title">Capture a thought.</h1>
-          <p className="page-subtitle">
-            Record directly with your microphone or import an audio file. Drafts are persisted locally in IndexedDB until uploaded.
-          </p>
+          <p className="eyebrow">Audio capture</p>
+          <h1 className="page-title">
+            {mode === 'record' ? 'Capture a thought.' : 'Upload a voice memo.'}
+          </h1>
         </div>
-        <WorkflowSteps stage="capture" />
+
+        <div className="mode-switch" role="tablist" aria-label="Capture mode">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'record'}
+            disabled={state !== 'idle'}
+            className={`mode-tab ${mode === 'record' ? 'active' : ''}`}
+            onClick={() => setMode('record')}
+          >
+            <IconMic size={15} />
+            <span>Record</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'upload'}
+            disabled={state !== 'idle'}
+            className={`mode-tab ${mode === 'upload' ? 'active' : ''}`}
+            onClick={() => setMode('upload')}
+          >
+            <IconUpload size={15} />
+            <span>Upload file</span>
+          </button>
+        </div>
       </header>
 
-      <div className="capture-grid">
-        {/* Live Recorder Glass Card */}
+      {/* Kept mounted so file picker & automated uploads work regardless of active tab */}
+      <input
+        ref={fileInput}
+        type="file"
+        accept="audio/*,.mp3,.wav,.m4a,.webm,.ogg"
+        style={{ position: 'absolute', width: 1, height: 1, opacity: 0, overflow: 'hidden', pointerEvents: 'none' }}
+        aria-label="Choose audio file"
+        onChange={(e) => {
+          handleFileSelected(e.target.files?.[0])
+          e.target.value = ''
+        }}
+      />
+
+      {mode === 'record' ? (
         <section className="glass-card recorder-stage" aria-label="Voice recorder">
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center' }}>
             <span className={`status-chip ${wakeLock.active ? 'success' : 'accent'}`}>
@@ -329,132 +377,113 @@ export default function RecordPage() {
             </div>
           )}
         </section>
-
-        {/* File Import & Upload Recovery Column */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <section className="glass-card" aria-label="Import audio file">
-            <p className="eyebrow">Import audio</p>
-            <h2 style={{ margin: '4px 0 12px', fontSize: 18, fontWeight: 800 }}>
-              Upload a voice memo
-            </h2>
-
-            <div
-              className={`dropzone ${dragging ? 'dragging' : ''}`}
-              onDragOver={(e) => {
-                e.preventDefault()
-                setDragging(true)
-              }}
-              onDragLeave={() => setDragging(false)}
-              onDrop={(e) => {
-                e.preventDefault()
-                setDragging(false)
-                handleFileSelected(e.dataTransfer.files?.[0])
-              }}
-            >
+      ) : (
+        <section className="glass-card upload-stage" aria-label="Import audio file">
+          <div
+            className={`dropzone ${dragging ? 'dragging' : ''}`}
+            onDragOver={(e) => {
+              e.preventDefault()
+              setDragging(true)
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault()
+              setDragging(false)
+              handleFileSelected(e.dataTransfer.files?.[0])
+            }}
+          >
+            <div className="upload-icon-badge" aria-hidden="true">
               <IconUpload size={26} />
-              <p style={{ margin: 0, fontWeight: 700, fontSize: 13.5 }}>
-                Drop an audio file here or browse
-              </p>
-              <p style={{ margin: 0, fontSize: 12, color: 'var(--text-secondary)' }}>
-                MP3, WAV, M4A, WebM, OGG · up to 25 MB
-              </p>
-              <input
-                ref={fileInput}
-                type="file"
-                accept="audio/*,.mp3,.wav,.m4a,.webm,.ogg"
-                style={{ position: 'absolute', width: 1, height: 1, opacity: 0, overflow: 'hidden' }}
-                aria-label="Choose audio file"
-                onChange={(e) => {
-                  handleFileSelected(e.target.files?.[0])
-                  e.target.value = ''
-                }}
-              />
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={isUploading || state !== 'idle'}
-                onClick={() => fileInput.current?.click()}
-              >
-                <IconUpload size={14} />
-                Choose audio file
-              </Button>
             </div>
+            <p style={{ margin: 0, fontWeight: 700, fontSize: 15 }}>
+              Drop an audio file here or browse
+            </p>
+            <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-secondary)' }}>
+              MP3, WAV, M4A, WebM, OGG · up to 25 MB
+            </p>
+            <Button
+              variant="primary"
+              disabled={isUploading || state !== 'idle'}
+              onClick={() => fileInput.current?.click()}
+            >
+              <IconUpload size={15} />
+              Choose audio file
+            </Button>
+          </div>
 
-            {importError && (
-              <div role="alert" className="alert-banner danger" style={{ marginTop: 12 }}>
-                {importError}
-              </div>
-            )}
-          </section>
+          <p style={{ margin: 0, fontSize: 12, color: 'var(--text-tertiary)', textAlign: 'center' }}>
+            Files are kept in local IndexedDB storage until upload succeeds.
+          </p>
 
-          {/* Active Upload / Offline Draft Recovery Card */}
-          {(isUploading || draft) && (
-            <section className="glass-card" aria-label="Upload status">
-              {isUploading && (
-                <div
-                  role="status"
-                  style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 700 }}
-                >
-                  <Spinner />
-                  <span>Uploading {draft?.file.name ?? 'recording'}…</span>
-                </div>
-              )}
-
-              {!isUploading && draft && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <div>
-                    <p className="eyebrow" style={{ color: 'var(--warning)' }}>
-                      Saved safely in browser storage
-                    </p>
-                    <strong style={{ fontSize: 14.5 }}>{draft.file.name}</strong>
-                    <div
-                      style={{
-                        fontSize: 12,
-                        fontFamily: 'var(--font-mono)',
-                        color: 'var(--text-secondary)',
-                      }}
-                    >
-                      {formatBytes(draft.file.size)} · Idempotent retry enabled
-                    </div>
-                  </div>
-
-                  {uploadError && (
-                    <div role="alert" className="alert-banner danger">
-                      {uploadError.message}
-                    </div>
-                  )}
-
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      onClick={() => upload(draft)}
-                    >
-                      <IconRefresh size={14} />
-                      Retry upload
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => triggerAudioDownload(draft.file, draft.file.name)}
-                    >
-                      <IconDownload size={14} />
-                      Download audio
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => void handleDiscardDraft()}
-                    >
-                      Discard
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </section>
+          {importError && (
+            <div role="alert" className="alert-banner danger">
+              {importError}
+            </div>
           )}
-        </div>
-      </div>
-    </>
+        </section>
+      )}
+
+      {(isUploading || draft) && (
+        <section className="glass-card" aria-label="Upload status">
+          {isUploading && (
+            <div
+              role="status"
+              style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 700 }}
+            >
+              <Spinner />
+              <span>Uploading {draft?.file.name ?? 'recording'}…</span>
+            </div>
+          )}
+
+          {!isUploading && draft && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div>
+                <p className="eyebrow" style={{ color: 'var(--warning)' }}>
+                  Saved safely in browser storage
+                </p>
+                <strong style={{ fontSize: 14.5 }}>{draft.file.name}</strong>
+                <div
+                  style={{
+                    fontSize: 12,
+                    fontFamily: 'var(--font-mono)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  {formatBytes(draft.file.size)} · Idempotent retry enabled
+                </div>
+              </div>
+
+              {uploadError && (
+                <div role="alert" className="alert-banner danger">
+                  {uploadError.message}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                <Button variant="primary" size="sm" onClick={() => upload(draft)}>
+                  <IconRefresh size={14} />
+                  Retry upload
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => triggerAudioDownload(draft.file, draft.file.name)}
+                >
+                  <IconDownload size={14} />
+                  Download audio
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void handleDiscardDraft()}
+                >
+                  Discard
+                </Button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+    </div>
   )
 }

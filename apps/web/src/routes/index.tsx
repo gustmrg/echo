@@ -9,7 +9,7 @@ import OutboxBanner from '../components/OutboxBanner'
 import { Button, IconMic, IconSearch, Spinner } from '../components/ui'
 
 const FILTERS = [
-  { id: 'all', label: 'All' },
+  { id: 'all', label: 'All stages' },
   { id: 'transcribed', label: 'To review' },
   { id: 'pending', label: 'Queued' },
   { id: 'transcribing', label: 'Transcribing' },
@@ -38,10 +38,6 @@ export default function HomePage() {
             Capture thoughts anywhere, keep drafts safe offline, and turn spoken ideas into polished writing.
           </p>
         </div>
-        <Link to="/record" className="breeze-btn primary">
-          <IconMic size={16} />
-          Capture a thought
-        </Link>
       </header>
 
       <OutboxBanner />
@@ -75,7 +71,7 @@ export default function HomePage() {
         </section>
       )}
 
-      <section className="library-controls" aria-label="Filter recordings">
+      <section className="library-controls" aria-label="Search and filter recordings">
         <div className="search-input-wrap">
           <span className="search-input-icon">
             <IconSearch size={15} />
@@ -84,24 +80,25 @@ export default function HomePage() {
             type="search"
             className="glass-input"
             aria-label="Search recordings"
-            placeholder="Find a recording or thought…"
+            placeholder="Find a recording…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
 
-        <div className="filter-pills" role="group" aria-label="Filter by stage">
-          {FILTERS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={`filter-pill ${filter === item.id ? 'active' : ''}`}
-              aria-pressed={filter === item.id}
-              onClick={() => setFilter(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
+        <div className="glass-select-wrap">
+          <select
+            className="glass-select"
+            aria-label="Filter by stage"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          >
+            {FILTERS.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label}
+              </option>
+            ))}
+          </select>
         </div>
       </section>
 
@@ -130,7 +127,7 @@ export default function HomePage() {
             <Button variant="secondary" onClick={() => void refetch()}>
               Try again
             </Button>
-            <Link to="/record" className="breeze-btn primary">
+            <Link to="/record" search={{ mode: 'record' }} className="breeze-btn primary">
               <IconMic size={15} />
               Record offline
             </Link>
@@ -151,14 +148,8 @@ export default function HomePage() {
           <p style={{ margin: 0, color: 'var(--text-secondary)', maxWidth: 380 }}>
             {search || filter !== 'all'
               ? 'Try another search query or stage filter.'
-              : 'Record a voice note directly in Echo or import an audio file to start transcribing.'}
+              : 'Tap the microphone button below to record a voice note or import an audio file.'}
           </p>
-          {!search && filter === 'all' && (
-            <Link to="/record" className="breeze-btn primary" style={{ marginTop: 6 }}>
-              <IconMic size={15} />
-              New recording
-            </Link>
-          )}
         </div>
       )}
 

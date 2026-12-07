@@ -27,6 +27,12 @@ const indexRoute = createRoute({
 const recordRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/record',
+  validateSearch: (search: Record<string, unknown>): { mode?: 'record' | 'upload' } => {
+    if (search.mode === 'upload' || search.mode === 'record') {
+      return { mode: search.mode }
+    }
+    return {}
+  },
   component: RecordPage,
 })
 

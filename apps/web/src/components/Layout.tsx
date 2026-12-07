@@ -14,9 +14,14 @@ import {
 } from './ui'
 
 export default function Layout() {
-  const pathname = useRouterState({
-    select: (state) => state.location.pathname,
+  const { pathname, searchStr } = useRouterState({
+    select: (state) => ({
+      pathname: state.location.pathname,
+      searchStr: state.location.searchStr,
+    }),
   })
+  const isUploadTab =
+    pathname === '/record' && new URLSearchParams(searchStr).get('mode') === 'upload'
   const { data } = useQuery(recordingsQuery)
   const pwa = usePwa()
   const outbox = useOfflineOutbox()
@@ -59,7 +64,7 @@ export default function Layout() {
           <Brand />
         </Link>
 
-        <Link to="/record" className="breeze-btn primary">
+        <Link to="/record" search={{ mode: 'record' }} className="breeze-btn primary">
           <IconMic size={16} />
           New recording
         </Link>
@@ -211,6 +216,7 @@ export default function Layout() {
 
           <Link
             to="/record"
+            search={{ mode: 'record' }}
             className="pill-fab"
             aria-label="New recording"
           >
@@ -219,8 +225,8 @@ export default function Layout() {
 
           <Link
             to="/record"
-            activeProps={{ className: 'pill-link active' }}
-            inactiveProps={{ className: 'pill-link' }}
+            search={{ mode: 'upload' }}
+            className={isUploadTab ? 'pill-link active' : 'pill-link'}
           >
             <IconDownload size={18} />
             <span>Import</span>
