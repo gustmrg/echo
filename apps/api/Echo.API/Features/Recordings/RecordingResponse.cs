@@ -2,13 +2,13 @@ using Echo.API.Entities;
 
 namespace Echo.API.Features.Recordings;
 
-internal sealed record RecordingResponse(
+public sealed record RecordingResponse(
     Guid Id,
     string? Title,
-    string Status,
+    RecordingStatus Status,
     string FileName,
     long FileSizeBytes,
-    string? ContentType,
+    string ContentType,
     string? TranscribedText,
     string? EditedText,
     int TranscriptRevision,
@@ -18,22 +18,20 @@ internal sealed record RecordingResponse(
     DateTime CreatedAt,
     DateTime? UpdatedAt)
 {
-    public static RecordingResponse FromRecording(Recording recording)
-    {
-        return new RecordingResponse(
-            recording.Id,
-            recording.Title,
-            recording.Status.ToString().ToLowerInvariant(),
-            recording.FileName,
-            recording.FileSizeBytes,
-            recording.ContentType,
-            recording.TranscribedText,
-            recording.EditedText,
-            recording.TranscriptRevision,
-            recording.TranscriptionJob?.FailureReason,
-            recording.TranscriptionJob?.AttemptCount ?? 0,
-            recording.TranscriptionJob?.RetryCount ?? 0,
-            recording.CreatedAt,
-            recording.UpdatedAt);
-    }
+    // Requires TranscriptionJob to be loaded.
+    public static RecordingResponse From(Recording recording) => new(
+        recording.Id,
+        recording.Title,
+        recording.TranscriptionJob.Status.ToRecordingStatus(),
+        recording.FileName,
+        recording.FileSizeBytes,
+        recording.ContentType,
+        recording.TranscribedText,
+        recording.EditedText,
+        recording.TranscriptRevision,
+        recording.TranscriptionJob.FailureReason,
+        recording.TranscriptionJob.AttemptCount,
+        recording.TranscriptionJob.RetryCount,
+        recording.CreatedAt,
+        recording.UpdatedAt);
 }

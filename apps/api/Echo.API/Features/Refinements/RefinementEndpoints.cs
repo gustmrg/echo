@@ -5,13 +5,16 @@ public static class RefinementEndpoints
     public static IEndpointRouteBuilder MapRefinements(this IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("recordings/{recordingId:guid}/refinements").WithTags("Refinements");
-        group.MapPost("/", CreateRefinement.Handle).WithName("CreateRefinement")
-            .WithSummary("Queue refinement of a saved transcript revision")
-            .Produces<RefinementResponse>(202).Produces(400).Produces(404).Produces(409);
-        group.MapGet("/", GetRefinements.Handle).WithName("ListRefinements")
-            .WithSummary("List saved outputs and refinement progress for this transcript")
-            .Produces<RefinementResponse[]>().Produces(404);
+
+        group.MapPost("/", CreateRefinement.Handle)
+            .WithName("CreateRefinement")
+            .WithSummary("Queue (or reuse) a refinement of a saved transcript revision")
+            .WithDescription("requestKey makes the call retry-safe. Without regenerate, an active or completed output for the same revision and format is reused.");
+
+        group.MapGet("/", ListRefinements.Handle)
+            .WithName("ListRefinements")
+            .WithSummary("List outputs and progress for the current transcript revision");
+
         return endpoints;
     }
 }
-

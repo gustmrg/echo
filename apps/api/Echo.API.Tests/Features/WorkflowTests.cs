@@ -3,7 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Echo.API.Database;
-using Echo.API.Enums;
+using Echo.API.Entities;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -111,7 +111,6 @@ public sealed class WorkflowTests : IDisposable
         {
             var db = scope.ServiceProvider.GetRequiredService<EchoDbContext>();
             var r = await db.Recordings.Include(r => r.TranscriptionJob).SingleAsync();
-            r.Status = RecordingStatus.Failed;
             r.TranscriptionJob.Status = JobStatus.Failed;
             r.TranscriptionJob.AttemptCount = 3;
             r.TranscriptionJob.RetryCount = 3;
@@ -154,7 +153,6 @@ public sealed class WorkflowTests : IDisposable
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<EchoDbContext>();
         var r = await db.Recordings.Include(r => r.TranscriptionJob).SingleAsync(r => r.Id == id);
-        r.Status = RecordingStatus.Transcribed;
         r.TranscribedText = "Original transcript";
         r.TranscriptRevision = 1;
         r.TranscriptionJob.Status = JobStatus.Completed;

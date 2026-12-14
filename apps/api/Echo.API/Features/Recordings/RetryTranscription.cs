@@ -1,37 +1,40 @@
 using Echo.API.Database;
-using Echo.API.Enums;
+using Echo.API.Entities;
+using Echo.API.Shared;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
 
 namespace Echo.API.Features.Recordings;
 
-/// <summary>Retries the failed attempt the caller has reviewed.</summary>
 public sealed record RetryTranscriptionRequest(int ExpectedRetryCount);
 
-public static class RetryTranscription
+public sealed class RetryTranscription
 {
-    public static async Task<IResult> Handle(Guid id, RetryTranscriptionRequest request,
-        EchoDbContext db, CancellationToken ct)
+    public static async Task<Results<Accepted<RecordingResponse>, NotFound, ProblemHttpResult>> Handle(
+        Guid id, RetryTranscriptionRequest request, EchoDbContext db, CancellationToken ct)
     {
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        var recording = await db.Recordings.Include(r => r.TranscriptionJob)
+        var now = DateTime.UtcNow;
+
+        // Conditional update: only the failed attempt the caller saw is reset, even under concurrent retries.
+        var reset = await db.TranscriptionJobs
+            .Where(j => j.RecordingId == id && j.Status == JobStatus.Failed && j.RetryCount == request.ExpectedRetryCount)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(j => j.Status, JobStatus.Created)
+                .SetProperty(j => j.AttemptCount, 0)
+                .SetProperty(j => j.ClaimToken, (string?)null)
+                .SetProperty(j => j.NextAttemptAt, (DateTime?)null)
+                .SetProperty(j => j.FailureReason, (string?)null)
+                .SetProperty(j => j.UpdatedAt, now), ct);
+
+        var recording = await db.Recordings.AsNoTracking().Include(r => r.TranscriptionJob)
             .SingleOrDefaultAsync(r => r.Id == id, ct);
-        if (recording is null) return Results.NotFound();
-        var job = recording.TranscriptionJob;
-        if (recording.Status is RecordingStatus.Pending or RecordingStatus.Transcribing)
-            return Results.Accepted($"/api/recordings/{id}", RecordingResponse.FromRecording(recording));
-        if (recording.Status != RecordingStatus.Failed || job.Status != JobStatus.Failed ||
-            job.RetryCount != request.ExpectedRetryCount)
-            return Results.Conflict("Only the current failed transcription can be retried.");
-        recording.Status = RecordingStatus.Pending;
-        recording.UpdatedAt = DateTime.UtcNow;
-        job.Status = JobStatus.Created;
-        job.AttemptCount = 0;
-        job.ClaimToken = null;
-        job.NextAttemptAt = null;
-        job.FailureReason = null;
-        job.UpdatedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct);
-        return Results.Accepted($"/api/recordings/{id}", RecordingResponse.FromRecording(recording));
+        if (recording is null)
+            return TypedResults.NotFound();
+
+        // A retry that is already queued or running (e.g. a replayed request) is reported as accepted.
+        if (reset == 0 && recording.TranscriptionJob.Status is not (JobStatus.Created or JobStatus.Processing))
+            return Problems.Conflict("Only the current failed transcription can be retried.");
+
+        return TypedResults.Accepted($"/api/recordings/{id}", RecordingResponse.From(recording));
     }
 }

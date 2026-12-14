@@ -4,45 +4,44 @@ public static class RecordingEndpoints
 {
     public static IEndpointRouteBuilder MapRecordings(this IEndpointRouteBuilder endpoints)
     {
-        var group = endpoints.MapGroup("recordings")
-            .WithTags("Recordings");
+        var group = endpoints.MapGroup("recordings").WithTags("Recordings");
 
         group.MapPost("/", CreateRecording.Handle)
             .WithName("CreateRecording")
-            .WithSummary("Create a recording")
-            .WithDescription("Uploads audio and queues transcription. Requires a UUID Idempotency-Key header; reuse it for retries of the same file.")
-            .Produces<RecordingResponse>(StatusCodes.Status201Created)
-            .Produces<RecordingResponse>(StatusCodes.Status200OK)
-            .Produces(StatusCodes.Status400BadRequest)
-            .Produces(StatusCodes.Status409Conflict)
+            .WithSummary("Upload audio and queue its transcription")
+            .WithDescription("Requires a UUID Idempotency-Key header. Retrying with the same key and file returns the original recording (200).")
             .DisableAntiforgery();
 
-        group.MapGet("/", GetRecordings.Handle)
+        group.MapGet("/", ListRecordings.Handle)
             .WithName("ListRecordings")
-            .WithSummary("List recordings")
-            .WithDescription("Returns all available recording entries.")
-            .Produces(StatusCodes.Status200OK);
+            .WithSummary("List recordings, newest first")
+            .WithDescription("Optional status and q filters. Paging applies only when page or pageSize is given; X-Total-Count always holds the filtered total.");
 
-        group.MapGet("{id:guid}", GetRecordingById.Handle)
-            .WithName("GetRecordingById")
-            .WithSummary("Get a recording")
-            .WithDescription("Returns the recording entry for the specified recording ID.")
-            .Produces(StatusCodes.Status200OK)
-            .Produces(StatusCodes.Status404NotFound);
+        group.MapGet("{id:guid}", GetRecording.Handle)
+            .WithName("GetRecording")
+            .WithSummary("Get a recording");
+
+        group.MapPatch("{id:guid}", UpdateRecording.Handle)
+            .WithName("UpdateRecording")
+            .WithSummary("Rename a recording");
 
         group.MapDelete("{id:guid}", DeleteRecording.Handle)
             .WithName("DeleteRecording")
-            .WithSummary("Delete a recording")
-            .WithDescription("Deletes the recording entry for the specified recording ID.")
-            .Produces(StatusCodes.Status204NoContent)
-            .Produces(StatusCodes.Status404NotFound);
-        
+            .WithSummary("Delete a recording, its audio and its outputs");
+
+        group.MapGet("{id:guid}/audio", GetRecordingAudio.Handle)
+            .WithName("GetRecordingAudio")
+            .WithSummary("Stream the original audio")
+            .WithDescription("Pass download=true to receive it as an attachment.");
+
         group.MapPut("{id:guid}/transcript", SaveTranscript.Handle)
-            .WithName("SaveTranscript").WithSummary("Save an edited transcript with revision checking")
-            .Produces<RecordingResponse>().Produces(400).Produces(404).Produces(409);
+            .WithName("SaveTranscript")
+            .WithSummary("Save the edited transcript if its revision still matches");
+
         group.MapPost("{id:guid}/retry", RetryTranscription.Handle)
-            .WithName("RetryTranscription").WithSummary("Retry a failed transcription")
-            .Produces<RecordingResponse>(202).Produces(404).Produces(409);
+            .WithName("RetryTranscription")
+            .WithSummary("Retry the current failed transcription");
+
         return endpoints;
     }
 }

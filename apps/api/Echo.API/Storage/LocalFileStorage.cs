@@ -2,57 +2,45 @@ using Microsoft.Extensions.Options;
 
 namespace Echo.API.Storage;
 
-public sealed class LocalFileStorage : IFileStorage
+public sealed class LocalFileStorage(IOptions<StorageOptions> options) : IFileStorage
 {
-    private readonly string _rootPath;
+    private readonly string _rootPath = Path.GetFullPath(options.Value.Local.RootPath);
 
-    public LocalFileStorage(IOptions<StorageOptions> options)
+    public async Task UploadAsync(string fileKey, Stream content, string contentType, CancellationToken ct)
     {
-        _rootPath = Path.GetFullPath(options.Value.Local.RootPath);
-    }
+        var destination = ResolvePath(fileKey);
+        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
 
-    public string CreateFileKey(string fileName, FileStorageContext context, string identifier) =>
-        FileStorageKey.Create(fileName, context, identifier);
-
-    public async Task UploadAsync(
-        string fileKey,
-        Stream fileStream,
-        string contentType,
-        CancellationToken cancellationToken)
-    {
-        var destinationPath = ResolvePath(fileKey);
-        var destinationDirectory = Path.GetDirectoryName(destinationPath)
-            ?? throw new InvalidOperationException("The storage destination does not have a parent directory.");
-
-        Directory.CreateDirectory(destinationDirectory);
-
-        var temporaryPath = $"{destinationPath}.{Guid.NewGuid():N}.tmp";
-
+        // Write to a temporary file first so readers never observe a partial upload.
+        var temporary = $"{destination}.{Guid.NewGuid():N}.tmp";
         try
         {
-            await using (var destination = new FileStream(
-                temporaryPath,
-                FileMode.CreateNew,
-                FileAccess.Write,
-                FileShare.None,
-                bufferSize: 81920,
-                FileOptions.Asynchronous))
+            await using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write,
+                             FileShare.None, 81920, FileOptions.Asynchronous))
             {
-                await fileStream.CopyToAsync(destination, cancellationToken);
+                await content.CopyToAsync(file, ct);
             }
 
-            File.Move(temporaryPath, destinationPath, overwrite: true);
+            File.Move(temporary, destination, overwrite: true);
         }
         catch
         {
-            File.Delete(temporaryPath);
+            File.Delete(temporary);
             throw;
         }
     }
 
-    public Task DeleteAsync(string fileKey, CancellationToken cancellationToken = default)
+    public Task<Stream> OpenReadAsync(string fileKey, CancellationToken ct)
     {
-        cancellationToken.ThrowIfCancellationRequested();
+        ct.ThrowIfCancellationRequested();
+        Stream stream = new FileStream(ResolvePath(fileKey), FileMode.Open, FileAccess.Read,
+            FileShare.Read, 81920, FileOptions.Asynchronous);
+        return Task.FromResult(stream);
+    }
+
+    public Task DeleteAsync(string fileKey, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
         File.Delete(ResolvePath(fileKey));
         return Task.CompletedTask;
     }
@@ -62,19 +50,13 @@ public sealed class LocalFileStorage : IFileStorage
         if (string.IsNullOrWhiteSpace(fileKey) || Path.IsPathRooted(fileKey))
             throw new ArgumentException("A non-empty relative storage key is required.", nameof(fileKey));
 
-        var normalizedKey = fileKey.Replace('/', Path.DirectorySeparatorChar);
-        var resolvedPath = Path.GetFullPath(Path.Combine(_rootPath, normalizedKey));
-        var rootPrefix = _rootPath.EndsWith(Path.DirectorySeparatorChar)
-            ? _rootPath
-            : _rootPath + Path.DirectorySeparatorChar;
+        var resolved = Path.GetFullPath(Path.Combine(_rootPath, fileKey.Replace('/', Path.DirectorySeparatorChar)));
+        var rootPrefix = Path.EndsInDirectorySeparator(_rootPath) ? _rootPath : _rootPath + Path.DirectorySeparatorChar;
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-        var pathComparison = OperatingSystem.IsWindows()
-            ? StringComparison.OrdinalIgnoreCase
-            : StringComparison.Ordinal;
-
-        if (!resolvedPath.StartsWith(rootPrefix, pathComparison))
+        if (!resolved.StartsWith(rootPrefix, comparison))
             throw new ArgumentException("The storage key resolves outside the configured root path.", nameof(fileKey));
 
-        return resolvedPath;
+        return resolved;
     }
 }

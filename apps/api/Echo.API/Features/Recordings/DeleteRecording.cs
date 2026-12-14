@@ -1,40 +1,32 @@
 using Echo.API.Database;
 using Echo.API.Storage;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
 
 namespace Echo.API.Features.Recordings;
 
-public class DeleteRecording
+public sealed class DeleteRecording
 {
-    public static async Task<IResult> Handle(
-        Guid id,
-        IFileStorage fileStorage,
-        EchoDbContext dbContext,
-        ILogger<DeleteRecording> logger,
-        CancellationToken ct = default)
+    public static async Task<Results<NoContent, NotFound>> Handle(
+        Guid id, EchoDbContext db, IFileStorage storage, ILogger<DeleteRecording> logger, CancellationToken ct)
     {
-        var recording = await dbContext.Recordings
-            .FirstOrDefaultAsync(recording => recording.Id == id, ct);
+        var storageKey = await db.Recordings.Where(r => r.Id == id).Select(r => r.StorageKey).SingleOrDefaultAsync(ct);
+        if (storageKey is null)
+            return TypedResults.NotFound();
 
-        if (recording is null)
-            return Results.NotFound();
+        // Jobs, refinement requests and outputs cascade in the database.
+        await db.Recordings.Where(r => r.Id == id).ExecuteDeleteAsync(ct);
 
-        if (!string.IsNullOrWhiteSpace(recording.StorageKey))
+        // The row is gone first: a leftover file is harmless, a row pointing at missing audio is not.
+        try
         {
-            try
-            {
-                await fileStorage.DeleteAsync(recording.StorageKey, ct);
-            }
-            catch (Exception deleteError)
-            {
-                logger.LogError(deleteError, "Failed to delete file {FileKey} for recording {RecordingId}", recording.StorageKey, recording.Id);
-                return Results.Problem("File storage is unavailable");
-            }
+            await storage.DeleteAsync(storageKey, CancellationToken.None);
+        }
+        catch (Exception error)
+        {
+            logger.LogError(error, "Failed to delete audio {StorageKey} of deleted recording {RecordingId}", storageKey, id);
         }
 
-        dbContext.Remove(recording);
-        await dbContext.SaveChangesAsync(ct);
-
-        return Results.NoContent();
+        return TypedResults.NoContent();
     }
 }

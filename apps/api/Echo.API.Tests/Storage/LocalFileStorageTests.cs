@@ -22,7 +22,7 @@ public sealed class LocalFileStorageTests : IDisposable
     {
         var storage = CreateStorage();
         var contents = Encoding.UTF8.GetBytes("test audio");
-        var key = storage.CreateFileKey("capture.WEBM", FileStorageContext.AudioRecording, "recording-id");
+        var key = FileStorageKey.ForRecording(Guid.NewGuid(), "capture.WEBM");
 
         await using var input = new MemoryStream(contents);
         await storage.UploadAsync(key, input, "audio/webm", CancellationToken.None);

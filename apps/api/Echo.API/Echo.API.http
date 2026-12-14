@@ -1,13 +1,16 @@
 @baseUrl = http://localhost:5143
 @recordingId = 00000000-0000-0000-0000-000000000000
 
-### List recordings
-GET {{baseUrl}}/api/recordings
+### Liveness / readiness (database + RabbitMQ)
+GET {{baseUrl}}/health/ready
 
-### Get a recording (404 for the example ID)
+### List recordings (newest first). All filters and paging are optional.
+GET {{baseUrl}}/api/recordings?status=transcribed&q=meeting&page=1&pageSize=20
+
+### Get a recording
 GET {{baseUrl}}/api/recordings/{{recordingId}}
 
-### Upload audio; reuse this key only when retrying the same file
+### Upload audio; reuse the key only when retrying the same file
 POST {{baseUrl}}/api/recordings
 Idempotency-Key: 0199137f-8455-7000-8000-000000000001
 Content-Type: multipart/form-data; boundary=echo-upload
@@ -18,6 +21,15 @@ Content-Type: audio/webm
 
 < ./audio.webm
 --echo-upload--
+
+### Rename (empty or null clears the title)
+PATCH {{baseUrl}}/api/recordings/{{recordingId}}
+Content-Type: application/json
+
+{"title":"Weekly planning"}
+
+### Stream the original audio (add ?download=true for an attachment)
+GET {{baseUrl}}/api/recordings/{{recordingId}}/audio
 
 ### Save reviewed text; use transcriptRevision from GET
 PUT {{baseUrl}}/api/recordings/{{recordingId}}/transcript
@@ -37,8 +49,11 @@ Content-Type: application/json
 
 {"format":"notes","expectedRevision":2,"requestKey":"0199137f-8455-7000-8000-000000000002","regenerate":false}
 
-### Read progress and saved outputs for the current transcript revision
+### Outputs and progress for the current transcript revision
 GET {{baseUrl}}/api/recordings/{{recordingId}}/refinements
 
-### Delete recording, transcript, jobs, outputs, and uploaded audio
+### Latest completed outputs across recordings
+GET {{baseUrl}}/api/outputs?format=notes&page=1&pageSize=20
+
+### Delete a recording, its audio and outputs
 DELETE {{baseUrl}}/api/recordings/{{recordingId}}
