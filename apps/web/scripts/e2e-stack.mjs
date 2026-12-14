@@ -104,7 +104,7 @@ function run(command, args, cwd, env) {
 }
 process.on('SIGTERM', () => void stop())
 process.on('SIGINT', () => void stop())
-run('dotnet', ['Echo.API/bin/Debug/net10.0/Echo.API.dll'], resolve('../api'), {
+run('dotnet', ['Echo.API/bin/Debug/net11.0/Echo.API.dll'], resolve('../api'), {
   ASPNETCORE_ENVIRONMENT: 'Testing',
   ASPNETCORE_URLS: 'http://127.0.0.1:5191',
   ConnectionStrings__DefaultConnection: `Data Source=${join(root, 'echo.db')}`,
