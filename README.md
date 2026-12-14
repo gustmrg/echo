@@ -63,6 +63,28 @@ refinement source revisions retain their existing optimistic concurrency semanti
 
 See [job queue protocol and upgrade procedure](docs/JOB-QUEUE.md).
 
+## API
+
+ASP.NET Core 11 Minimal API (`apps/api`). In Development, the OpenAPI document is
+at `/openapi/v1.json` and the Scalar reference at `/scalar`. Errors are RFC 9457
+problem details.
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/recordings` | Upload audio (`Idempotency-Key` UUID header) and queue transcription |
+| `GET /api/recordings` | Newest first; optional `status`, `q`, `page`, `pageSize` (`X-Total-Count` header) |
+| `GET/PATCH/DELETE /api/recordings/{id}` | Read, rename (`{title}`), or delete with audio and outputs |
+| `GET /api/recordings/{id}/audio` | Stream the original audio (`?download=true` for an attachment) |
+| `PUT /api/recordings/{id}/transcript` | Save edits against `expectedRevision` |
+| `POST /api/recordings/{id}/retry` | Retry the failed transcription matching `expectedRetryCount` |
+| `GET/POST /api/recordings/{id}/refinements` | Outputs for the current revision / queue one by `requestKey` |
+| `GET /api/outputs` | Latest completed output per recording and format; optional `format`, `page`, `pageSize` |
+| `GET /health/live`, `GET /health/ready` | Liveness; readiness checks SQLite and RabbitMQ |
+
+The .NET 11 rewrite starts a new migration history. Databases created by earlier
+API versions are not upgraded: remove the `appdata` volume (or the SQLite file)
+before starting it.
+
 ## Run with Docker Compose
 
 From the project root, create a local environment file:
@@ -111,7 +133,7 @@ and the RabbitMQ/S3 data volumes.
 
 ## Run the web app
 
-Use Node 24+, pnpm 10.34.5, and .NET 10. From `apps/web`, run
+Use Node 24+, pnpm 10.34.5, and .NET 11. From `apps/web`, run
 `pnpm install --frozen-lockfile`, then `pnpm dev`. The default API target is
 `http://localhost:5143` for `dotnet run`; when using Compose, launch Vite with
 `API_PROXY_TARGET=http://localhost:8080 pnpm dev`.
