@@ -1,125 +1,89 @@
 using Echo.API.Entities;
-using Echo.API.Features.Jobs;
-using Echo.API.Enums;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+
 namespace Echo.API.Database;
 
 public class EchoDbContext(DbContextOptions<EchoDbContext> options) : DbContext(options)
 {
-    public DbSet<JobOutbox> JobOutbox => Set<JobOutbox>();
-
     public DbSet<Recording> Recordings => Set<Recording>();
     public DbSet<TranscriptionJob> TranscriptionJobs => Set<TranscriptionJob>();
-
-    public DbSet<RefinementRequest> RefinementRequests => Set<RefinementRequest>();
-
     public DbSet<RefinementJob> RefinementJobs => Set<RefinementJob>();
+    public DbSet<RefinementRequest> RefinementRequests => Set<RefinementRequest>();
+    public DbSet<JobOutboxMessage> JobOutbox => Set<JobOutboxMessage>();
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder builder)
+    {
+        builder.Properties<JobStatus>().HaveConversion<LowercaseEnumConverter<JobStatus>>().HaveMaxLength(32);
+        builder.Properties<OutputFormat>().HaveConversion<LowercaseEnumConverter<OutputFormat>>().HaveMaxLength(32);
+        // SQLite has no time zone; values are always written as UTC, so mark them UTC when read back.
+        builder.Properties<DateTime>().HaveConversion<UtcDateTimeConverter>();
+    }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.Entity<JobOutbox>(e => { e.ToTable("job_outbox"); e.HasKey(m => m.Id); e.Property(m => m.Id).ValueGeneratedNever(); });
         modelBuilder.Entity<Recording>(entity =>
         {
-            entity.ToTable("recordings");
-
-            entity.HasKey(recording => recording.Id);
-
-            entity.Property(recording => recording.Id)
-                .ValueGeneratedNever();
-
-            entity.Property(recording => recording.Title)
-                .HasMaxLength(200);
-
-            entity.Property(recording => recording.Status)
-                .HasConversion(
-                    v => v.ToString().ToLowerInvariant(),
-                    v => Enum.Parse<RecordingStatus>(v, true))
-                .HasMaxLength(32)
-                .IsRequired();
-
-            // TODO: Add a validation for filename when recording is uploaded
-            entity.Property(recording => recording.FileName)
-                .HasMaxLength(255)
-                .IsRequired();
-
-            entity.Property(recording => recording.FileSizeBytes)
-                .IsRequired();
-
-            entity.Property(recording => recording.ContentType)
-                .HasMaxLength(100);
-
-            entity.Property(recording => recording.StorageKey)
-                .HasColumnName("storage_key")
-                .HasMaxLength(1024);
-
-            entity.Property(recording => recording.TranscribedText);
-            entity.HasIndex(recording => recording.UploadKey).IsUnique();
-            entity.Property(recording => recording.UploadKey).HasMaxLength(36);
-            entity.Property(recording => recording.TranscriptRevision).IsConcurrencyToken();
-
-            entity.Property(recording => recording.CreatedAt)
-                .IsRequired();
-
-            entity.Property(recording => recording.UpdatedAt);
+            entity.Property(r => r.Id).ValueGeneratedNever();
+            entity.Property(r => r.Title).HasMaxLength(200);
+            entity.Property(r => r.FileName).HasMaxLength(255);
+            entity.Property(r => r.ContentType).HasMaxLength(100);
+            entity.Property(r => r.StorageKey).HasMaxLength(1024);
+            entity.Property(r => r.UploadKey).HasMaxLength(36);
+            entity.Property(r => r.UploadHash).HasMaxLength(64);
+            entity.Property(r => r.TranscriptRevision).IsConcurrencyToken();
+            entity.HasIndex(r => r.UploadKey).IsUnique();
+            entity.HasIndex(r => r.CreatedAt);
+            entity.HasOne(r => r.TranscriptionJob).WithOne(j => j.Recording)
+                .HasForeignKey<TranscriptionJob>(j => j.RecordingId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<TranscriptionJob>(entity =>
         {
-            entity.ToTable("transcription_jobs");
-
-            entity.HasKey(transcriptionJob => transcriptionJob.Id);
-
-            entity.Property(transcriptionJob => transcriptionJob.Id)
-                .ValueGeneratedNever();
-
-            entity.Property(transcriptionJob => transcriptionJob.RecordingId)
-                .ValueGeneratedNever();
-
-            entity.HasIndex(transcriptionJob => transcriptionJob.RecordingId)
-                .IsUnique();
-
-            entity.Property(transcriptionJob => transcriptionJob.Status)
-                .HasConversion(
-                    v => v.ToString().ToLowerInvariant(),
-                    v => Enum.Parse<JobStatus>(v, true))
-                .HasMaxLength(32)
-                .IsRequired();
-
-            entity.Property(transcriptionJob => transcriptionJob.CreatedAt)
-                .IsRequired();
-
-            entity.Property(transcriptionJob => transcriptionJob.UpdatedAt);
-
-            entity.Property(transcriptionJob => transcriptionJob.RetryCount)
-                .IsRequired();
-
-            entity.Property(transcriptionJob => transcriptionJob.FailureReason)
-                .HasMaxLength(2048);
-
-            entity.HasOne(transcriptionJob => transcriptionJob.Recording)
-                .WithOne(recording => recording.TranscriptionJob)
-                .HasForeignKey<TranscriptionJob>(transcriptionJob => transcriptionJob.RecordingId)
-                .IsRequired()
-                .OnDelete(DeleteBehavior.Cascade);
+            entity.Property(j => j.Id).ValueGeneratedNever();
+            entity.Property(j => j.ClaimToken).HasMaxLength(36);
+            entity.Property(j => j.FailureReason).HasMaxLength(2048);
+            entity.HasIndex(j => new { j.Status, j.NextAttemptAt });
         });
+
         modelBuilder.Entity<RefinementJob>(entity =>
         {
-            entity.ToTable("refinement_jobs");
-            entity.HasKey(job => job.Id);
-            entity.Property(job => job.Id).ValueGeneratedNever();
-            entity.Property(job => job.Status).HasConversion(
-                v => v.ToString().ToLowerInvariant(), v => Enum.Parse<JobStatus>(v, true));
-            entity.HasIndex(job => new { job.RecordingId, job.RequestKey }).IsUnique();
-            entity.HasIndex(job => new { job.RecordingId, job.TranscriptRevision, job.Format });
-            entity.HasOne(job => job.Recording).WithMany().HasForeignKey(job => job.RecordingId)
+            entity.Property(j => j.Id).ValueGeneratedNever();
+            entity.Property(j => j.Model).HasMaxLength(200);
+            entity.Property(j => j.Provider).HasMaxLength(100);
+            entity.Property(j => j.PromptVersion).HasMaxLength(50);
+            entity.Property(j => j.ClaimToken).HasMaxLength(36);
+            entity.Property(j => j.FailureReason).HasMaxLength(2048);
+            entity.HasIndex(j => new { j.RecordingId, j.TranscriptRevision, j.Format });
+            entity.HasIndex(j => new { j.Status, j.NextAttemptAt });
+            entity.HasOne(j => j.Recording).WithMany()
+                .HasForeignKey(j => j.RecordingId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
+
         modelBuilder.Entity<RefinementRequest>(entity =>
         {
-            entity.ToTable("refinement_requests");
-            entity.HasKey(request => new { request.RecordingId, request.RequestKey });
-            entity.HasOne(request => request.Job).WithMany().HasForeignKey(request => request.JobId)
+            entity.HasKey(r => new { r.RecordingId, r.RequestKey });
+            entity.HasOne(r => r.Job).WithMany()
+                .HasForeignKey(r => r.JobId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
+
+        modelBuilder.Entity<JobOutboxMessage>(entity =>
+        {
+            entity.ToTable("job_outbox");
+            entity.Property(m => m.Id).ValueGeneratedNever();
+            entity.HasIndex(m => m.CreatedAt);
+        });
     }
+
+    private sealed class LowercaseEnumConverter<TEnum>() : ValueConverter<TEnum, string>(
+        value => value.ToString().ToLowerInvariant(),
+        value => Enum.Parse<TEnum>(value, true))
+        where TEnum : struct, Enum;
+
+    private sealed class UtcDateTimeConverter() : ValueConverter<DateTime, DateTime>(
+        value => value,
+        value => DateTime.SpecifyKind(value, DateTimeKind.Utc));
 }

@@ -1,120 +1,122 @@
-using Echo.API.Database;
-using Echo.API.Entities;
-using Echo.API.Enums;
 using System.Security.Cryptography;
 using System.Text;
-using Microsoft.EntityFrameworkCore;
+using Echo.API.Database;
+using Echo.API.Entities;
 using Echo.API.Shared;
 using Echo.API.Storage;
+using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace Echo.API.Features.Recordings;
 
-public class CreateRecording
+public sealed class CreateRecording
 {
-    private const int MaxFileSize = 25 * 1024 * 1024; // 25 MB
+    private const long MaxFileSize = 25 * 1024 * 1024;
 
-    public static async Task<IResult> Handle(
-        IFormFile file, 
-        IFileStorage fileStorage, 
-        EchoDbContext dbContext,
+    public static async Task<Results<Created<RecordingResponse>, Ok<RecordingResponse>, ProblemHttpResult>> Handle(
+        IFormFile file,
+        [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
+        IFileStorage storage,
+        EchoDbContext db,
         ILogger<CreateRecording> logger,
-        HttpRequest request,
-        CancellationToken ct = default)
+        CancellationToken ct)
     {
+        if (!Guid.TryParse(idempotencyKey, out var uploadKey))
+            return Problems.BadRequest("A UUID Idempotency-Key header is required.");
         if (file.Length == 0)
-            return Results.BadRequest("File is empty");
-        
+            return Problems.BadRequest("File is empty.");
         if (file.Length > MaxFileSize)
-            return Results.BadRequest("File exceeds 25MB limit.");
-        
+            return Problems.BadRequest("File exceeds the 25 MB limit.");
+
         var contentType = AudioFileValidator.NormalizeContentType(file.ContentType);
-        
         if (!AudioFileValidator.IsSupportedContentType(contentType))
-            return Results.BadRequest("Unsupported audio format.");
-        
-        using var stream = file.OpenReadStream();
+            return Problems.BadRequest("Unsupported audio format.");
+
+        await using var stream = file.OpenReadStream();
         if (!await AudioFileValidator.IsValidAudioFileAsync(stream, contentType))
-            return Results.BadRequest("File content does not match its declared type.");
-        
-        stream.Position = 0;
-        var keyHeader = request.Headers["Idempotency-Key"].ToString();
-        if (!Guid.TryParse(keyHeader, out var uploadKey))
-            return Results.BadRequest("A UUID Idempotency-Key header is required.");
+            return Problems.BadRequest("File content does not match its declared type.");
+
         var key = uploadKey.ToString();
-        var audioHash = await SHA256.HashDataAsync(stream, ct);
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-            $"{Convert.ToHexString(audioHash)}\n{file.FileName}\n{contentType}")));
-        stream.Position = 0;
-        var existing = await dbContext.Recordings.AsNoTracking()
-            .SingleOrDefaultAsync(r => r.UploadKey == key, ct);
+        var hash = await HashUploadAsync(stream, file.FileName, contentType, ct);
+
+        var existing = await FindByUploadKeyAsync(db, key, ct);
         if (existing is not null)
             return Replay(existing, hash);
 
         var recordingId = Guid.CreateVersion7();
-        var fileKey = fileStorage.CreateFileKey(file.FileName, FileStorageContext.AudioRecording, recordingId.ToString());
-        
+        var storageKey = FileStorageKey.ForRecording(recordingId, file.FileName);
         try
         {
-            await fileStorage.UploadAsync(fileKey, stream, contentType, ct);
+            stream.Position = 0;
+            await storage.UploadAsync(storageKey, stream, contentType, ct);
         }
-        catch (Exception uploadError)
+        catch (Exception error) when (error is not OperationCanceledException)
         {
-            logger.LogError(uploadError, "Failed to upload file {FileKey}", fileKey);
-            return Results.Problem("File storage is unavailable");
+            logger.LogError(error, "Failed to upload {StorageKey}", storageKey);
+            return Problems.StorageUnavailable();
         }
-        
-        var record = new Recording
+
+        var recording = new Recording
         {
             Id = recordingId,
-            UploadKey = key,
-            UploadHash = hash,
             FileName = file.FileName,
             FileSizeBytes = file.Length,
             ContentType = contentType,
-            StorageKey = fileKey,
-            Status = RecordingStatus.Pending
+            StorageKey = storageKey,
+            UploadKey = key,
+            UploadHash = hash,
+            TranscriptionJob = new TranscriptionJob { Id = Guid.CreateVersion7(), RecordingId = recordingId },
         };
-        
-        dbContext.Add(record);
-        
-        var transcriptionJob = new TranscriptionJob
-        {
-            Id = Guid.CreateVersion7(),
-            RecordingId = recordingId,
-        };
-        
-        dbContext.Add(transcriptionJob);
-        
+        db.Recordings.Add(recording);
+
         try
         {
-            await dbContext.SaveChangesAsync(ct);
+            await db.SaveChangesAsync(ct);
         }
-        catch (Exception saveError)
+        catch (DbUpdateException error)
         {
-            logger.LogError(saveError, "Failed to save recording {RecordingId} after uploading file {FileKey}", recordingId, fileKey);
+            await DeleteOrphanAsync(storage, storageKey, logger);
 
-            try
-            {
-                await fileStorage.DeleteAsync(fileKey);
-            }
-            catch (Exception cleanupError)
-            {
-                logger.LogError(cleanupError, "Failed to delete uploaded file {FileKey} after database save failure", fileKey);
-            }
-            
             // A concurrent request with the same key may have won the unique index.
-            dbContext.ChangeTracker.Clear();
-            existing = await dbContext.Recordings.AsNoTracking()
-                .SingleOrDefaultAsync(r => r.UploadKey == key, ct);
-            if (existing is not null) return Replay(existing, hash);
-            return Results.Problem("Failed to save recording.");
+            db.ChangeTracker.Clear();
+            existing = await FindByUploadKeyAsync(db, key, CancellationToken.None);
+            if (existing is not null)
+                return Replay(existing, hash);
+
+            logger.LogError(error, "Failed to save recording {RecordingId}", recordingId);
+            throw;
         }
 
-        return Results.Created($"/api/recordings/{record.Id}", RecordingResponse.FromRecording(record));
+        return TypedResults.Created($"/api/recordings/{recordingId}", RecordingResponse.From(recording));
     }
 
-    private static IResult Replay(Recording recording, string hash) =>
+    // Identifies "the same upload": audio bytes plus the metadata the client sent with them.
+    private static async Task<string> HashUploadAsync(Stream stream, string fileName, string contentType, CancellationToken ct)
+    {
+        stream.Position = 0;
+        var audioHash = Convert.ToHexString(await SHA256.HashDataAsync(stream, ct));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{audioHash}\n{fileName}\n{contentType}")));
+    }
+
+    private static Task<Recording?> FindByUploadKeyAsync(EchoDbContext db, string key, CancellationToken ct) =>
+        db.Recordings.AsNoTracking().Include(r => r.TranscriptionJob).SingleOrDefaultAsync(r => r.UploadKey == key, ct);
+
+    private static Results<Created<RecordingResponse>, Ok<RecordingResponse>, ProblemHttpResult> Replay(
+        Recording recording, string hash) =>
         recording.UploadHash == hash
-            ? Results.Ok(RecordingResponse.FromRecording(recording))
-            : Results.Conflict("This upload key was already used for different audio.");
+            ? TypedResults.Ok(RecordingResponse.From(recording))
+            : Problems.Conflict("This upload key was already used for different audio.");
+
+    private static async Task DeleteOrphanAsync(IFileStorage storage, string storageKey, ILogger logger)
+    {
+        try
+        {
+            await storage.DeleteAsync(storageKey, CancellationToken.None);
+        }
+        catch (Exception error)
+        {
+            logger.LogError(error, "Failed to delete orphaned upload {StorageKey}", storageKey);
+        }
+    }
 }

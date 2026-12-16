@@ -1,18 +1,23 @@
+using Echo.API.Database;
 using Echo.API.Extensions;
+using Echo.API.Features.Health;
+using Echo.API.Features.Outputs;
 using Echo.API.Features.Recordings;
-using Scalar.AspNetCore;
 using Echo.API.Features.Refinements;
+using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddInfrastructure(builder.Configuration);
-
+builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi();
-builder.Services.AddEndpointsApiExplorer();
 
 var app = builder.Build();
 
-await app.ApplyMigrationsAsync();
+await app.Services.ApplyMigrationsAsync();
+
+app.UseExceptionHandler();
+app.UseStatusCodePages();
 
 if (app.Environment.IsDevelopment())
 {
@@ -20,11 +25,12 @@ if (app.Environment.IsDevelopment())
     app.MapScalarApiReference();
 }
 
-app.UseHttpsRedirection();
+app.MapHealth();
 
 var api = app.MapGroup("api");
 api.MapRecordings();
 api.MapRefinements();
+api.MapOutputs();
 
 app.Run();
 

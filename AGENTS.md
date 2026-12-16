@@ -1,6 +1,6 @@
 # Repository Instructions
 
-## Back-End Patterns (API — C# / ASP.NET Core)
+## Back-End Patterns (API — C# / ASP.NET Core 11)
 
 ### Vertical Slice Architecture
 Each feature lives under `Features/<FeatureName>/` with its own endpoint registrations, handlers, and response DTOs. There are no shared service or repository layers — handlers depend directly on `EchoDbContext` and `IFileStorage`.
@@ -8,11 +8,13 @@ Each feature lives under `Features/<FeatureName>/` with its own endpoint registr
 ### Minimal API Endpoints
 - Endpoints are registered as static extension methods on `IEndpointRouteBuilder` (e.g., `RecordingEndpoints.MapRecordings`).
 - Each HTTP operation is a separate class with a static `Handle` method that receives its dependencies via parameter injection.
+- Handlers return `TypedResults` (`Results<...>` unions) and report expected errors as problem details via `Shared/Problems`.
 - `Program.cs` only calls `AddInfrastructure`, maps endpoints, and applies migrations — no controllers.
 
 ### Database
 - EF Core with SQLite, configured with snake_case column naming.
-- Enums are stored as lowercase strings via `HasConversion`.
+- Enums are stored as lowercase strings (configured in `ConfigureConventions`); `DateTime` values are UTC.
+- A recording's status is derived from its transcription job, not stored separately.
 - Migrations are applied automatically on startup via `ApplyMigrationsAsync`.
 - IDs use `Guid.CreateVersion7()` (time-ordered UUIDs).
 
