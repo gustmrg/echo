@@ -117,11 +117,13 @@ run('dotnet', ['Echo.API/bin/Debug/net11.0/Echo.API.dll'], resolve('../api'), {
   RabbitMQ__JobQueue: jobQueue,
   RabbitMQ__ResultQueue: resultQueue,
   RabbitMQ__PollIntervalMs: '100',
+  Auth__DevLogin: 'true',
+  Auth__AllowedEmails: '@example.com',
 })
 let ready = false
 for (let n = 0; n < 100; n++) {
   try {
-    if ((await fetch('http://127.0.0.1:5191/api/recordings')).ok) {
+    if ((await fetch('http://127.0.0.1:5191/health/live')).ok) {
       ready = true
       break
     }

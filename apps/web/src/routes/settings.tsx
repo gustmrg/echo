@@ -1,9 +1,14 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { getMe, meQueryKey, signOut } from '../api/auth'
+import AiProviderSettings from '../components/AiProviderSettings'
 import { usePwa } from '../pwa/usePwaInstall'
 import { useOfflineOutbox } from '../pwa/useOfflineOutbox'
 import OutboxBanner from '../components/OutboxBanner'
 import { Button, IconDownload, IconPhone, IconRefresh } from '../components/ui'
 
 export default function SettingsPage() {
+  const queryClient = useQueryClient()
+  const { data: me } = useQuery({ queryKey: meQueryKey, queryFn: getMe, staleTime: Infinity })
   const pwa = usePwa()
   const outbox = useOfflineOutbox()
   const wakeLockSupported =
@@ -42,6 +47,37 @@ export default function SettingsPage() {
       </header>
 
       <OutboxBanner />
+
+      {me && (
+        <section
+          className="glass-card"
+          aria-label="Account"
+          style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: 16, flexWrap: 'wrap' }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+            {me.pictureUrl && (
+              <img src={me.pictureUrl} alt="" width={36} height={36} referrerPolicy="no-referrer" style={{ borderRadius: '50%' }} />
+            )}
+            <div style={{ minWidth: 0 }}>
+              <strong style={{ display: 'block', fontSize: 15 }}>{me.name ?? me.email}</strong>
+              <span style={{ color: 'var(--text-secondary)', fontSize: 13, overflowWrap: 'anywhere' }}>{me.email}</span>
+            </div>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={async () => {
+              await signOut()
+              queryClient.clear()
+              queryClient.setQueryData(meQueryKey, null)
+            }}
+          >
+            Sign out
+          </Button>
+        </section>
+      )}
+
+      <AiProviderSettings />
 
       <section
         className="glass-card glass-card-featured"
