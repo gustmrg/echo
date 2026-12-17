@@ -12,6 +12,11 @@ services:
       RabbitMQ__Url: "${RABBITMQ_URL:-amqp://echo:echo-dev-only@rabbitmq:5672}"
       RabbitMQ__JobQueue: "${RABBITMQ_JOB_QUEUE:-echo.jobs}"
       RabbitMQ__ResultQueue: "${RABBITMQ_RESULT_QUEUE:-echo.results}"
+      Auth__Google__ClientId: "${GOOGLE_CLIENT_ID:-}"
+      Auth__Google__ClientSecret: "${GOOGLE_CLIENT_SECRET:-}"
+      Auth__AllowedEmails: "${ECHO_ALLOWED_EMAILS:-}"
+      ProviderKeys__Secret: "${PROVIDER_KEY_SECRET:-}"
+      DataProtection__KeysPath: /data/keys
     depends_on:
       data-init:
         condition: service_completed_successfully
@@ -33,6 +38,7 @@ services:
       JOB_TIMEOUT_MS: "${JOB_TIMEOUT_MS:-120000}"
       REFINEMENT_MODEL: "${REFINEMENT_MODEL:-}"
       REFINEMENT_BASE_URL: "${REFINEMENT_BASE_URL:-}"
+      PROVIDER_KEY_SECRET: "${PROVIDER_KEY_SECRET:-}"
       STORAGE_PROVIDER: s3
       S3_BUCKET: "${S3_BUCKET:-echo}"
       AWS_REGION: "${AWS_REGION:-us-east-1}"
@@ -41,6 +47,7 @@ services:
       OPENROUTER_BASE_URL: "${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}"
       OPENROUTER_TRANSCRIPTION_MODEL: "${OPENROUTER_TRANSCRIPTION_MODEL:-openai/gpt-4o-mini-transcribe}"
       OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      GROQ_API_KEY: "${GROQ_API_KEY:-}"
     depends_on:
       rabbitmq:
         condition: service_healthy

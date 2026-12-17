@@ -3,6 +3,7 @@ services:
     ports: ["127.0.0.1:8080:8080"]
     environment:
       ASPNETCORE_ENVIRONMENT: Development
+      Auth__DevLogin: "${ECHO_DEV_LOGIN:-false}"
       Storage__S3__Endpoint: http://seaweedfs:8333
       Storage__S3__ForcePathStyle: "true"
       AWS_ACCESS_KEY_ID: echo-dev

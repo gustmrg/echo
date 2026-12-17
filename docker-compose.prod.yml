@@ -4,6 +4,8 @@ services:
     restart: unless-stopped
     environment:
       ASPNETCORE_ENVIRONMENT: Production
+      # Trust X-Forwarded-Proto/Host from the reverse proxy so Google's redirect URI uses HTTPS.
+      ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
       AWS_ACCESS_KEY_ID: "${AWS_ACCESS_KEY_ID:-}"
       AWS_SECRET_ACCESS_KEY: "${AWS_SECRET_ACCESS_KEY:-}"
       AWS_SESSION_TOKEN: "${AWS_SESSION_TOKEN:-}"
