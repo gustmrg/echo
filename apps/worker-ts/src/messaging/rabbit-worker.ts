@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { WorkerConfig } from '../config/index.js'
 import type { Logger } from '../logging/logger.js'
 import { parseJob, type JobResult, type JobMessage } from './messages.js'
-import { UnsupportedAudioFormatError } from '../transcription/transcriber.js'
+import { NonRetryableError } from '../errors.js'
 
 export async function handleDelivery(channel: Pick<ConfirmChannel, 'sendToQueue' | 'ack' | 'nack' | 'reject'>,
   delivery: ConsumeMessage, resultQueue: string, process: (job: JobMessage, signal: AbortSignal) => Promise<JobResult>,
@@ -16,14 +16,15 @@ export async function handleDelivery(channel: Pick<ConfirmChannel, 'sendToQueue'
     result = await process(job, AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]))
   } catch (error) {
     if (signal.aborted) return // Closing the connection requeues the unacknowledged delivery.
-    const retryable = !(error instanceof UnsupportedAudioFormatError)
+    const retryable = !(error instanceof NonRetryableError)
     if (retryable && !delivery.fields.redelivered) {
       await delay(retryMs, undefined, { signal })
       channel.nack(delivery, false, true)
       return
     }
-    result = { job_id: job.job_id, claim_token: job.claim_token, kind: job.kind,
-      status: 'failed', error: 'Processing failed. Check provider/storage configuration or retry.', retryable }
+    // Only non-retryable messages reach the user; the API words every other failure itself.
+    result = { job_id: job.job_id, claim_token: job.claim_token, kind: job.kind, status: 'failed', retryable,
+      ...(error instanceof NonRetryableError ? { error: error.message } : {}) }
   }
   signal.throwIfAborted()
   await new Promise<void>((resolve, reject) => {

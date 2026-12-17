@@ -1,6 +1,7 @@
 import { extname } from 'node:path'
 import { addAbortSignal, type Readable } from 'node:stream'
 import { buffer } from 'node:stream/consumers'
+import { NonRetryableError } from '../errors.js'
 import {
   TranscriptionError,
   UnsupportedAudioFormatError,
@@ -72,6 +73,9 @@ export async function parseTranscriptionResponse(
   response: Response,
   providerName: string,
 ): Promise<string> {
+  if (response.status === 401 || response.status === 403) {
+    throw new NonRetryableError(`${providerName} rejected the API key (HTTP ${response.status}). Update it in Settings.`)
+  }
   if (!response.ok) {
     const responseBody = (await response.text()).trim().slice(0, 4_096)
     const detail = responseBody ? `: ${responseBody}` : ''

@@ -5,18 +5,19 @@ import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import type { JobMessage, JobResult } from './messaging/messages.js'
 import type { FileStorage } from './storage/file-storage.js'
-import type { Transcriber } from './transcription/transcriber.js'
-import type { Refiner } from './refinement/refiner.js'
+import type { JobProviders } from './providers/index.js'
 
-export async function processJob(job: JobMessage, storage: FileStorage, transcriber: Transcriber,
-  refiner: Refiner, signal: AbortSignal): Promise<JobResult> {
+export async function processJob(job: JobMessage, storage: FileStorage, providers: JobProviders,
+  signal: AbortSignal): Promise<JobResult> {
   const identity = { job_id: job.job_id, claim_token: job.claim_token, kind: job.kind }
   if (job.kind === 'refinement') {
-    const result = await refiner.refine(job.source_text!, job.format!, signal)
+    const result = await providers.refiner(job).refine(job.source_text!, job.format!, signal)
     signal.throwIfAborted()
     return { ...identity, status: 'completed', content: result.content, model: result.model,
       provider: result.provider, prompt_version: result.promptVersion }
   }
+  // Resolve the provider first so a missing or unreadable key fails before any download.
+  const transcriber = providers.transcriber(job)
   const directory = await mkdtemp(join(tmpdir(), 'echo-audio-'))
   try {
     // Use a generated directory and fixed filename: the message cannot choose a local path.

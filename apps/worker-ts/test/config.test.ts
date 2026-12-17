@@ -17,5 +17,5 @@ it('supports S3-compatible endpoints and OpenAI configuration', () => {
   const config = loadConfig({ ...env, S3_ENDPOINT: 'http://localhost:8333', S3_FORCE_PATH_STYLE: 'true',
     TRANSCRIPTION_PROVIDER: 'openai', OPENAI_API_KEY: 'test' })
   assert.deepEqual(config.storage, { provider: 's3', bucket: 'audio', region: 'us-east-1', endpoint: 'http://localhost:8333', forcePathStyle: true })
-  assert.equal(config.transcription.provider, 'openai')
+  assert.equal(config.transcription?.provider, 'openai')
 })

@@ -1,4 +1,5 @@
 import type { Readable } from 'node:stream'
+import { NonRetryableError } from '../errors.js'
 
 export interface AudioMetadata {
   fileName: string
@@ -13,7 +14,7 @@ export interface Transcriber {
   ): Promise<string>
 }
 
-export class UnsupportedAudioFormatError extends Error {
+export class UnsupportedAudioFormatError extends NonRetryableError {
   override readonly name = 'UnsupportedAudioFormatError'
 }
 
