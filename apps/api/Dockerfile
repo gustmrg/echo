@@ -1,8 +1,8 @@
 FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
-COPY global.json ./
-COPY Echo.API/Echo.API.csproj Echo.API/
-RUN dotnet restore Echo.API/Echo.API.csproj
+COPY global.json Directory.Build.props ./
+COPY Echo.API/Echo.API.csproj Echo.API/packages.lock.json Echo.API/
+RUN dotnet restore Echo.API/Echo.API.csproj --locked-mode
 COPY Echo.API/ Echo.API/
 RUN dotnet publish Echo.API/Echo.API.csproj -c Release -o /app/publish --no-restore /p:UseAppHost=false
 
