@@ -1,9 +1,11 @@
+import { NonRetryableError } from '../errors.js'
+
 export type OutputFormat = 'blog' | 'interview' | 'notes' | 'news'
 export interface RefinementResult { content: string; model: string; provider: string; promptVersion: string }
 export interface Refiner {
   refine(text: string, format: OutputFormat, signal: AbortSignal): Promise<RefinementResult>
 }
-export interface RefinementConfig { apiKey: string; baseUrl: string; model: string; provider: string }
+export interface RefinementConfig { apiKey: string; baseUrl: string; model: string; provider: string; name: string }
 
 const prompts: Record<OutputFormat, string> = {
   notes: 'Organize concise notes by topic with clear headings and bullets. Preserve decisions, uncertainties, and action items.',
@@ -30,6 +32,8 @@ export class ChatRefiner implements Refiner {
         ],
       }),
     })
+    if (response.status === 401 || response.status === 403)
+      throw new NonRetryableError(`${this.config.name} rejected the API key (HTTP ${response.status}). Update it in Settings.`)
     if (!response.ok) throw new Error(`Refinement provider returned HTTP ${response.status}`)
     const body: unknown = await response.json()
     if (typeof body !== 'object' || body === null || !('choices' in body) || !Array.isArray(body.choices))

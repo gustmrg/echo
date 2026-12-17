@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Echo.API.Database;
 using Echo.API.Entities;
+using Echo.API.Features.Settings;
 using Microsoft.EntityFrameworkCore;
 
 namespace Echo.API.Features.Jobs;
@@ -17,7 +18,7 @@ public static class JobDispatcher
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var now = DateTime.UtcNow;
 
-        var transcriptions = await db.TranscriptionJobs.Include(j => j.Recording)
+        var transcriptions = await db.TranscriptionJobs.Include(j => j.Recording).ThenInclude(r => r.User)
             .Where(j => j.Status == JobStatus.Created && (j.NextAttemptAt == null || j.NextAttemptAt <= now))
             .OrderBy(j => j.CreatedAt).Take(BatchSize).ToListAsync(ct);
         foreach (var job in transcriptions)
@@ -28,12 +29,15 @@ public static class JobDispatcher
             job.AttemptCount++;
             job.NextAttemptAt = null;
             job.UpdatedAt = now;
+            var user = job.Recording.User;
             Enqueue(db, new JobMessage(job.Id.ToString(), token, JobKinds.Transcription,
                 FileKey: job.Recording.StorageKey, FileName: job.Recording.FileName,
-                ContentType: job.Recording.ContentType));
+                ContentType: job.Recording.ContentType,
+                Ai: await ResolveAiAsync(db, user.Id, user.TranscriptionProvider, user.TranscriptionModel,
+                    p => p.DefaultTranscriptionModel, ct)));
         }
 
-        var refinements = await db.RefinementJobs
+        var refinements = await db.RefinementJobs.Include(j => j.Recording).ThenInclude(r => r.User)
             .Where(j => j.Status == JobStatus.Created && (j.NextAttemptAt == null || j.NextAttemptAt <= now))
             .OrderBy(j => j.CreatedAt).Take(BatchSize).ToListAsync(ct);
         foreach (var job in refinements)
@@ -44,8 +48,11 @@ public static class JobDispatcher
             job.AttemptCount++;
             job.NextAttemptAt = null;
             job.UpdatedAt = now;
+            var user = job.Recording.User;
             Enqueue(db, new JobMessage(job.Id.ToString(), token, JobKinds.Refinement,
-                SourceText: job.SourceText, Format: job.Format.ToString().ToLowerInvariant()));
+                SourceText: job.SourceText, Format: job.Format.ToString().ToLowerInvariant(),
+                Ai: await ResolveAiAsync(db, user.Id, user.RefinementProvider, user.RefinementModel,
+                    p => p.DefaultRefinementModel, ct)));
         }
 
         await db.SaveChangesAsync(ct);
@@ -70,7 +77,8 @@ public static class JobDispatcher
             job.Status = completed ? JobStatus.Completed : retry ? JobStatus.Created : JobStatus.Failed;
             job.ClaimToken = null;
             job.NextAttemptAt = retry ? Backoff(job.AttemptCount, now) : null;
-            job.FailureReason = completed ? null : "Transcription could not be completed. Check configuration or retry.";
+            job.FailureReason = completed ? null : FailureReason(result,
+                "Transcription could not be completed. Check configuration or retry.");
             job.UpdatedAt = now;
             job.Recording.UpdatedAt = now;
 
@@ -94,7 +102,8 @@ public static class JobDispatcher
             job.Status = completed ? JobStatus.Completed : retry ? JobStatus.Created : JobStatus.Failed;
             job.ClaimToken = null;
             job.NextAttemptAt = retry ? Backoff(job.AttemptCount, now) : null;
-            job.FailureReason = completed ? null : "Refinement could not be completed. Check configuration or generate again.";
+            job.FailureReason = completed ? null : FailureReason(result,
+                "Refinement could not be completed. Check configuration or generate again.");
             job.UpdatedAt = now;
 
             if (completed)
@@ -109,6 +118,26 @@ public static class JobDispatcher
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
     }
+
+    // Resolved when the job is dispatched, so a key fixed in Settings applies to the next retry.
+    private static async Task<JobAiConfig?> ResolveAiAsync(EchoDbContext db, Guid userId, AiProvider? provider,
+        string? model, Func<AiProviderInfo, string> defaultModel, CancellationToken ct)
+    {
+        if (provider is not { } selected)
+            return null;
+
+        var encryptedKey = await db.ProviderCredentials.AsNoTracking()
+            .Where(c => c.UserId == userId && c.Provider == selected)
+            .Select(c => c.EncryptedApiKey).SingleOrDefaultAsync(ct);
+        if (encryptedKey is null)
+            return null;
+
+        return new JobAiConfig(selected.ToWireName(), model ?? defaultModel(AiProviders.Get(selected)), encryptedKey);
+    }
+
+    // The worker reports user-actionable errors (rejected key, unsupported audio); anything else stays generic.
+    private static string FailureReason(JobResult result, string fallback) =>
+        string.IsNullOrWhiteSpace(result.Error) ? fallback : result.Error.Trim()[..Math.Min(result.Error.Trim().Length, 2048)];
 
     private static DateTime Backoff(int attempt, DateTime now) => now.AddSeconds(5 * Math.Pow(2, attempt - 1));
 

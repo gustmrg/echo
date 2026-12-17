@@ -22,7 +22,8 @@ try {
   logger.info('Worker configuration loaded', {
     environment: config.environment,
     storageProvider: config.storage.provider,
-    transcriptionProvider: config.transcription.provider,
+    fallbackProvider: config.transcription?.provider ?? 'none',
+    providerKeys: config.providerKeySecret ? 'enabled' : 'disabled',
   })
 
   await runApplication(config, logger, shutdown.signal)

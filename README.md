@@ -30,18 +30,21 @@ recordings and return to any note later to review or format it.
 
 ## AI providers
 
-Echo aims to support both local models and external AI APIs, with separate
-provider choices for transcription and text formatting.
+Each user brings their own key for **OpenAI**, **OpenRouter** or **Groq** in
+Settings, and picks a provider and model separately for transcription and for
+refinement. Keys are encrypted with AES-256-GCM when saved; only the worker can
+decrypt them. Users without a selection fall back to the server default
+configured in `.env` (optional).
 
-The current implementation includes OpenAI and OpenRouter integrations.
 Local model support is part of the intended scope and still needs to be
 implemented and validated.
 
 ## Current scope
 
-Echo currently targets private use. Authentication and ownership, production
-web hosting, and server-side pagination remain outside this milestone.
-Keep the deployment private until access control exists.
+Echo targets private use: sign-in is restricted to an email allowlist and every
+recording, output and key belongs to one user. Production hosting for the web
+app is not part of this milestone. See [features](docs/FEATURES.md) and the
+[current assessment](plans/current-state-assessment.md).
 
 ## Architecture
 
@@ -69,8 +72,16 @@ ASP.NET Core 11 Minimal API (`apps/api`). In Development, the OpenAPI document i
 at `/openapi/v1.json` and the Scalar reference at `/scalar`. Errors are RFC 9457
 problem details.
 
+Everything under `/api` requires a session cookie and only returns the caller's data.
+
 | Endpoint | Purpose |
 |---|---|
+| `GET /auth/login?returnUrl=` | Start Google sign-in (browser navigation) |
+| `POST /auth/logout` | Clear the session |
+| `POST /auth/dev-login` | Development/Testing only, when `Auth:DevLogin` is enabled |
+| `GET /api/me` | The signed-in user |
+| `GET/PUT /api/settings/ai` | Provider key status and transcription/refinement selection |
+| `PUT/DELETE /api/settings/ai/keys/{provider}` | Save (write-only) or remove a key for `openai`, `openrouter` or `groq` |
 | `POST /api/recordings` | Upload audio (`Idempotency-Key` UUID header) and queue transcription |
 | `GET /api/recordings` | Newest first; optional `status`, `q`, `page`, `pageSize` (`X-Total-Count` header) |
 | `GET/PATCH/DELETE /api/recordings/{id}` | Read, rename (`{title}`), or delete with audio and outputs |
@@ -83,7 +94,8 @@ problem details.
 
 The .NET 11 rewrite starts a new migration history. Databases created by earlier
 API versions are not upgraded: remove the `appdata` volume (or the SQLite file)
-before starting it.
+before starting it. Recordings created before accounts existed are adopted by the
+first account that signs in.
 
 ## Run with Docker Compose
 
@@ -96,10 +108,35 @@ cp .env.example .env
 Fill in the required values in `.env`:
 
 ```dotenv
-TRANSCRIPTION_PROVIDER=openrouter
-OPENROUTER_API_KEY=your-openrouter-api-key
-OPENROUTER_TRANSCRIPTION_MODEL=openai/gpt-4o-mini-transcribe
+GOOGLE_CLIENT_ID=...apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=...
+ECHO_ALLOWED_EMAILS=you@example.com,@your-company.com
+PROVIDER_KEY_SECRET=   # openssl rand -base64 32
 ```
+
+`OPENROUTER_API_KEY` (or `OPENAI_API_KEY`/`GROQ_API_KEY` with a matching
+`TRANSCRIPTION_PROVIDER`) is optional: it becomes the server default for users
+who have not saved a key in Settings.
+
+### Google sign-in setup
+
+1. In Google Cloud Console, create an OAuth client of type **Web application**.
+2. Add the authorized redirect URI `http://localhost:5173/signin-google` for
+   development, and `https://<your-domain>/signin-google` for production.
+3. Put the client id and secret in `.env` and list who may sign in in
+   `ECHO_ALLOWED_EMAILS` (emails and/or `@domain` entries; empty blocks everyone).
+
+Sign-in must happen on the web app's origin: Vite forwards `/auth` and
+`/signin-google` to the API keeping the browser's host, so Google redirects back
+through the same origin that owns the session cookie. Behind a reverse proxy the
+production overlay enables `ASPNETCORE_FORWARDEDHEADERS_ENABLED` so the redirect
+URI uses HTTPS. To work locally without Google, set `ECHO_DEV_LOGIN=true` and call
+`POST /auth/dev-login` with an allowlisted email (Development only).
+
+Sessions use an `HttpOnly`, `SameSite=Lax` cookie that lasts 30 days. Data
+Protection keys are persisted in the `appdata` volume, so restarts keep users
+signed in. Changing `PROVIDER_KEY_SECRET` makes saved keys unreadable; users then
+save them again.
 
 Start the local stack:
 
@@ -138,10 +175,12 @@ Use Node 24+, pnpm 10.34.5, and .NET 11. From `apps/web`, run
 `http://localhost:5143` for `dotnet run`; when using Compose, launch Vite with
 `API_PROXY_TARGET=http://localhost:8080 pnpm dev`.
 
-The worker uses the transcription provider's credentials for refinement.
-`REFINEMENT_MODEL` optionally overrides the default (`openai/gpt-4.1-mini` on
-OpenRouter, `gpt-4.1-mini` on OpenAI). `REFINEMENT_BASE_URL` overrides the chat
-endpoint base for compatible providers. `JOB_TIMEOUT_MS` defaults to 120 seconds. RabbitMQ manages redelivery after worker interruption.
+Per-user selections in Settings take precedence. The server default uses the
+transcription provider's credentials for refinement too. `REFINEMENT_MODEL`
+optionally overrides its default (`openai/gpt-4.1-mini` on OpenRouter,
+`gpt-4.1-mini` on OpenAI, `llama-3.3-70b-versatile` on Groq), and
+`REFINEMENT_BASE_URL` its chat endpoint. `JOB_TIMEOUT_MS` defaults to 120 seconds.
+RabbitMQ manages redelivery after worker interruption.
 
 Stopped audio is retained in the current page until uploaded or discarded; use
 Download audio before closing the page. Upload retries reuse a UUID key, and the
@@ -177,6 +216,7 @@ RabbitMQ worker and S3 adapters with a local AI provider stub (no paid calls).
 It checks upload recovery, durable editing, refinement, bounded retries and deletion.
 Stop test infrastructure afterward with `docker compose -p echo-tests down`.
 API tests verify migrations, outbox durability, duplicate/stale results and retry bounds.
+API and browser tests sign in through `POST /auth/dev-login` with `@example.com` emails.
 
 ## License
 

@@ -30,8 +30,8 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url)
   if (url.origin !== self.location.origin) return
-  // Never intercept or cache backend API calls.
-  if (url.pathname.startsWith('/api')) return
+  // Never intercept or cache backend API calls or the sign-in redirects.
+  if (['/api', '/auth', '/signin-google'].some((prefix) => url.pathname.startsWith(prefix))) return
 
   // Navigation requests: network first, falling back to cached app shell when offline.
   if (request.mode === 'navigate') {

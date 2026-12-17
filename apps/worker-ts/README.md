@@ -20,9 +20,15 @@ RABBITMQ_RESULT_QUEUE=echo.results
 STORAGE_PROVIDER=s3
 S3_BUCKET=echo
 AWS_REGION=us-east-1
-TRANSCRIPTION_PROVIDER=openrouter
-OPENROUTER_API_KEY=...
+PROVIDER_KEY_SECRET=...            # same value as the API; decrypts per-user keys
+TRANSCRIPTION_PROVIDER=openrouter  # optional server default: openrouter, openai or groq
+OPENROUTER_API_KEY=...             # key for the default provider (OPENAI_API_KEY, GROQ_API_KEY)
 ```
+
+Jobs carry the owner's provider, model and encrypted key when the user selected
+one in Settings. Otherwise the worker uses the environment default; with no default
+key configured such jobs fail with "No AI provider is configured". The worker starts
+without any provider key.
 
 For local SeaweedFS also set `S3_ENDPOINT=http://localhost:8333`,
 `S3_FORCE_PATH_STYLE=true`, `AWS_ACCESS_KEY_ID=echo-dev`, and
@@ -32,9 +38,11 @@ for isolated tests, but Compose always uses S3 and never mounts API data in the 
 
 `JOB_TIMEOUT_MS` defaults to 120000. `RABBITMQ_RECONNECT_MS` and
 `RABBITMQ_RETRY_MS` default to 5000. Queue names must match API configuration.
-For OpenAI set `TRANSCRIPTION_PROVIDER=openai` and `OPENAI_API_KEY`.
-`REFINEMENT_MODEL` and `REFINEMENT_BASE_URL` override the chat model/endpoint;
-refinement uses the selected provider's credentials.
+`TRANSCRIPTION_MODEL` overrides the default transcription model
+(`OPENROUTER_TRANSCRIPTION_MODEL` still works for OpenRouter).
+`REFINEMENT_MODEL` and `REFINEMENT_BASE_URL` override the default chat model/endpoint;
+refinement uses the default provider's credentials. `OPENAI_BASE_URL`,
+`OPENROUTER_BASE_URL` and `GROQ_BASE_URL` change provider endpoints for every job.
 
 ## Delivery and failure handling
 
@@ -42,7 +50,9 @@ Both queues are durable; messages are persistent. The consumer uses prefetch 1.
 A result must receive a broker publisher confirmation before its input is acked.
 Transient processing failures wait and nack/requeue once; a redelivered failure
 produces a failed result. The API retries retryable results up to three dispatch
-attempts (5s/10s backoff). Unsupported audio formats fail without retry.
+attempts (5s/10s backoff). Unsupported audio formats, keys rejected by the provider
+(HTTP 401/403) and missing provider configuration fail without retry, and their
+message is shown to the user.
 
 Transport failures reconnect and leave deliveries unacknowledged. Shutdown aborts
 provider calls and closes the connection so RabbitMQ can redeliver. Malformed

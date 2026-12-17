@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { it } from 'node:test'
 import { ChatRefiner, type OutputFormat } from '../src/refinement/refiner.js'
 
-const config = { apiKey: 'test', baseUrl: 'http://provider.test/v1', model: 'configured-model', provider: 'openrouter' }
+const config = { apiKey: 'test', baseUrl: 'http://provider.test/v1', model: 'configured-model', provider: 'openrouter', name: 'OpenRouter' }
 for (const format of ['notes', 'blog', 'interview', 'news'] satisfies OutputFormat[]) {
   it(`refines ${format} with source text, grounding instructions, and generation metadata`, async () => {
     const refiner = new ChatRefiner(config, async (url, init) => {

@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Echo.API.Database;
 using Echo.API.Shared;
 using Echo.API.Storage;
@@ -9,9 +10,10 @@ namespace Echo.API.Features.Recordings;
 public sealed class GetRecordingAudio
 {
     public static async Task<Results<FileStreamHttpResult, NotFound, ProblemHttpResult>> Handle(
-        Guid id, bool? download, EchoDbContext db, IFileStorage storage, ILogger<GetRecordingAudio> logger, CancellationToken ct)
+        Guid id, bool? download, ClaimsPrincipal principal, EchoDbContext db, IFileStorage storage, ILogger<GetRecordingAudio> logger, CancellationToken ct)
     {
-        var audio = await db.Recordings.AsNoTracking().Where(r => r.Id == id)
+        var userId = principal.UserId();
+        var audio = await db.Recordings.AsNoTracking().Where(r => r.Id == id && r.UserId == userId)
             .Select(r => new { r.StorageKey, r.ContentType, r.FileName }).SingleOrDefaultAsync(ct);
         if (audio is null)
             return TypedResults.NotFound();

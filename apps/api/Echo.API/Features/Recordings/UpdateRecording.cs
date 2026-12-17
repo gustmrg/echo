@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Echo.API.Database;
 using Echo.API.Shared;
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -12,14 +13,15 @@ public sealed class UpdateRecording
     private const int MaxTitleLength = 200;
 
     public static async Task<Results<Ok<RecordingResponse>, NotFound, ProblemHttpResult>> Handle(
-        Guid id, UpdateRecordingRequest request, EchoDbContext db, CancellationToken ct)
+        Guid id, UpdateRecordingRequest request, ClaimsPrincipal principal, EchoDbContext db, CancellationToken ct)
     {
         var title = string.IsNullOrWhiteSpace(request.Title) ? null : request.Title.Trim();
         if (title?.Length > MaxTitleLength)
             return Problems.BadRequest($"Title must be at most {MaxTitleLength} characters.");
 
         // A set-based update leaves the transcript revision (the concurrency token) out of the statement.
-        var updated = await db.Recordings.Where(r => r.Id == id).ExecuteUpdateAsync(s => s
+        var userId = principal.UserId();
+        var updated = await db.Recordings.Where(r => r.Id == id && r.UserId == userId).ExecuteUpdateAsync(s => s
             .SetProperty(r => r.Title, title)
             .SetProperty(r => r.UpdatedAt, DateTime.UtcNow), ct);
         if (updated == 0)

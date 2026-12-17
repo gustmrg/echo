@@ -1,4 +1,5 @@
 import type { Readable } from 'node:stream'
+import { NonRetryableError } from '../errors.js'
 import {
   parseTranscriptionResponse,
   readAudio,
@@ -10,7 +11,7 @@ import {
   type Transcriber,
 } from './transcriber.js'
 
-const OPENAI_TRANSCRIPTION_URL = 'https://api.openai.com/v1/audio/transcriptions'
+const OPENAI_BASE_URL = 'https://api.openai.com/v1'
 const OPENAI_TRANSCRIPTION_MODEL = 'gpt-4o-transcribe'
 const supportedFormats = new Set([
   'flac',
@@ -24,13 +25,20 @@ const supportedFormats = new Set([
   'webm',
 ])
 
+// Also serves OpenAI-compatible multipart endpoints such as Groq's.
 export interface OpenAITranscriberOptions {
   apiKey: string
+  baseUrl?: string
+  model?: string
+  providerName?: string
   fetch?: typeof globalThis.fetch
 }
 
 export class OpenAITranscriber implements Transcriber {
   readonly #apiKey: string
+  readonly #url: string
+  readonly #model: string
+  readonly #name: string
   readonly #fetch: typeof globalThis.fetch
 
   constructor(options: OpenAITranscriberOptions) {
@@ -39,6 +47,9 @@ export class OpenAITranscriber implements Transcriber {
     }
 
     this.#apiKey = options.apiKey
+    this.#url = `${(options.baseUrl ?? OPENAI_BASE_URL).replace(/\/+$/, '')}/audio/transcriptions`
+    this.#model = options.model ?? OPENAI_TRANSCRIPTION_MODEL
+    this.#name = options.providerName ?? 'OpenAI'
     this.#fetch = options.fetch ?? globalThis.fetch
   }
 
@@ -47,32 +58,32 @@ export class OpenAITranscriber implements Transcriber {
     metadata: AudioMetadata,
     signal: AbortSignal,
   ): Promise<string> {
-    const resolvedMetadata = resolveAudioMetadata(metadata, supportedFormats, 'OpenAI')
-    const contents = await readAudio(audio, signal, 'OpenAI')
+    const resolvedMetadata = resolveAudioMetadata(metadata, supportedFormats, this.#name)
+    const contents = await readAudio(audio, signal, this.#name)
     const form = new FormData()
     form.append(
       'file',
       new File([contents], resolvedMetadata.fileName, { type: resolvedMetadata.contentType }),
     )
-    form.append('model', OPENAI_TRANSCRIPTION_MODEL)
+    form.append('model', this.#model)
     form.append('response_format', 'json')
 
     try {
-      const response = await this.#fetch(OPENAI_TRANSCRIPTION_URL, {
+      const response = await this.#fetch(this.#url, {
         method: 'POST',
         headers: { Authorization: `Bearer ${this.#apiKey}` },
         body: form,
         signal,
       })
 
-      return await parseTranscriptionResponse(response, 'OpenAI')
+      return await parseTranscriptionResponse(response, this.#name)
     } catch (error) {
       signal.throwIfAborted()
-      if (error instanceof TranscriptionError) {
+      if (error instanceof TranscriptionError || error instanceof NonRetryableError) {
         throw error
       }
 
-      throw new TranscriptionError('OpenAI transcription request failed', { cause: error })
+      throw new TranscriptionError(`${this.#name} transcription request failed`, { cause: error })
     }
   }
 }

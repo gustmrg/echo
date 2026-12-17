@@ -3,7 +3,7 @@ import {
   createRoute,
   createRouter,
 } from '@tanstack/react-router'
-import Layout from './components/Layout'
+import AuthGate from './components/AuthGate'
 import HomePage from './routes/index'
 import RecordPage from './routes/record'
 import ReviewPage from './routes/recordings.$recordingId'
@@ -15,7 +15,7 @@ import type { OutputFormat } from './lib/formats'
 const VALID_FORMATS: OutputFormat[] = ['blog', 'interview', 'notes', 'news']
 
 const rootRoute = createRootRoute({
-  component: Layout,
+  component: AuthGate,
 })
 
 const indexRoute = createRoute({

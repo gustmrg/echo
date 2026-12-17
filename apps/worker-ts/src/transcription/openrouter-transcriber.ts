@@ -1,4 +1,5 @@
 import type { Readable } from 'node:stream'
+import { NonRetryableError } from '../errors.js'
 import {
   parseTranscriptionResponse,
   readAudio,
@@ -82,7 +83,7 @@ export class OpenRouterTranscriber implements Transcriber {
       return await parseTranscriptionResponse(response, 'OpenRouter')
     } catch (error) {
       signal.throwIfAborted()
-      if (error instanceof TranscriptionError) {
+      if (error instanceof TranscriptionError || error instanceof NonRetryableError) {
         throw error
       }
 

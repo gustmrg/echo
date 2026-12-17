@@ -11,10 +11,21 @@ Refinement job:
 ```json
 {"job_id":"<uuid>","claim_token":"<uuid>","kind":"refinement","source_text":"Reviewed transcript","format":"notes"}
 ```
+Either job may carry the owner's provider choice, resolved when the job is dispatched:
+```json
+"ai":{"provider":"openrouter","model":"openai/gpt-4o-mini-transcribe","encrypted_api_key":"<base64>"}
+```
+`encrypted_api_key` is `base64(nonce[12] | ciphertext | tag[16])`, AES-256-GCM with
+`PROVIDER_KEY_SECRET` and associated data `echo-provider-key:<provider>`. The API stores
+the same ciphertext and never decrypts it; the outbox and broker never hold a plaintext
+key. Without `ai` the worker uses its environment configuration. Base URLs are chosen by
+the worker per provider (`OPENAI_BASE_URL`, `OPENROUTER_BASE_URL`, `GROQ_BASE_URL`).
 Results preserve `job_id`, `claim_token`, and `kind` and carry `status`:
 - `completed` transcription: `transcription_text`.
 - `completed` refinement: `content`, `model`, `provider`, `prompt_version`.
-- `failed`: `error` (sanitized) and `retryable`.
+- `failed`: `retryable`, plus `error` only for non-retryable, user-actionable failures
+  (rejected API key, missing provider configuration, unsupported audio). The API shows
+  that text as the failure reason; otherwise it uses its own generic message.
 
 The API atomically changes a pending job to processing and adds its message to
 `job_outbox`. Publishing runs outside that database transaction. After a broker

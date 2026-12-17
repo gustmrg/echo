@@ -1,6 +1,12 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
+
+// Dev login shares the context's cookie jar, so the page is signed in as the same user.
+async function signIn(page: Page) {
+  expect((await page.request.post('/auth/dev-login', { data: { email: 'e2e@example.com' } })).status()).toBe(204)
+}
 
 test('upload recovery, real worker, durable review, refinement, and deletion', async ({ page, browser }) => {
+  await signIn(page)
   await page.goto('/record')
   // Simulate a lost upload response AFTER the real API has committed the recording.
   await page.route('**/api/recordings', async (route) => {
@@ -36,6 +42,7 @@ test('upload recovery, real worker, durable review, refinement, and deletion', a
 
   const fresh = await browser.newContext()
   const other = await fresh.newPage()
+  await signIn(other)
   await other.goto(detailUrl)
   await expect(other.getByRole('textbox', { name: 'Transcript' })).toHaveValue(
     'Reviewed text saved immediately before navigation.',
@@ -64,6 +71,7 @@ test('upload recovery, real worker, durable review, refinement, and deletion', a
 })
 
 test('failed transcription retries the same stored audio after bounded provider attempts', async ({ page }) => {
+  await signIn(page)
   await page.goto('/record')
   await page
     .locator('input[type=file]')

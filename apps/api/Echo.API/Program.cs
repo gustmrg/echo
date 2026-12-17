@@ -1,9 +1,11 @@
 using Echo.API.Database;
 using Echo.API.Extensions;
+using Echo.API.Features.Auth;
 using Echo.API.Features.Health;
 using Echo.API.Features.Outputs;
 using Echo.API.Features.Recordings;
 using Echo.API.Features.Refinements;
+using Echo.API.Features.Settings;
 using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -18,6 +20,8 @@ await app.Services.ApplyMigrationsAsync();
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
+app.UseAuthentication();
+app.UseAuthorization();
 
 if (app.Environment.IsDevelopment())
 {
@@ -26,11 +30,14 @@ if (app.Environment.IsDevelopment())
 }
 
 app.MapHealth();
+app.MapAuth();
 
-var api = app.MapGroup("api");
+var api = app.MapGroup("api").RequireAuthorization();
+api.MapCurrentUser();
 api.MapRecordings();
 api.MapRefinements();
 api.MapOutputs();
+api.MapSettings();
 
 app.Run();
 

@@ -15,7 +15,7 @@ partial class EchoDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261208004257_Initial";
+    public override string LastMigrationId => "20261217021139_AddUsersAndProviderKeys";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -44,6 +44,39 @@ partial class EchoDbContextModelSnapshot : ModelSnapshot
                     .HasDatabaseName("ix_job_outbox_created_at");
 
                 b.ToTable("job_outbox");
+            });
+
+        modelBuilder.Entity("Echo.API.Entities.ProviderCredential", b =>
+            {
+                b.Property<Guid>("UserId")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("user_id");
+
+                b.Property<string>("Provider")
+                    .HasMaxLength(32)
+                    .HasColumnType("TEXT")
+                    .HasColumnName("provider");
+
+                b.Property<string>("EncryptedApiKey")
+                    .IsRequired()
+                    .HasMaxLength(2048)
+                    .HasColumnType("TEXT")
+                    .HasColumnName("encrypted_api_key");
+
+                b.Property<string>("KeyHint")
+                    .IsRequired()
+                    .HasMaxLength(16)
+                    .HasColumnType("TEXT")
+                    .HasColumnName("key_hint");
+
+                b.Property<DateTime>("UpdatedAt")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("updated_at");
+
+                b.HasKey("UserId", "Provider")
+                    .HasName("pk_provider_credentials");
+
+                b.ToTable("provider_credentials");
             });
 
         modelBuilder.Entity("Echo.API.Entities.Recording", b =>
@@ -112,15 +145,19 @@ partial class EchoDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT")
                     .HasColumnName("upload_key");
 
+                b.Property<Guid>("UserId")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("user_id");
+
                 b.HasKey("Id")
                     .HasName("pk_recordings");
 
-                b.HasIndex("CreatedAt")
-                    .HasDatabaseName("ix_recordings_created_at");
+                b.HasIndex("UserId", "CreatedAt")
+                    .HasDatabaseName("ix_recordings_user_id_created_at");
 
-                b.HasIndex("UploadKey")
+                b.HasIndex("UserId", "UploadKey")
                     .IsUnique()
-                    .HasDatabaseName("ix_recordings_upload_key");
+                    .HasDatabaseName("ix_recordings_user_id_upload_key");
 
                 b.ToTable("recordings");
             });
@@ -307,6 +344,96 @@ partial class EchoDbContextModelSnapshot : ModelSnapshot
                     .HasDatabaseName("ix_transcription_jobs_status_next_attempt_at");
 
                 b.ToTable("transcription_jobs");
+            });
+
+        modelBuilder.Entity("Echo.API.Entities.User", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("id");
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("Email")
+                    .IsRequired()
+                    .HasMaxLength(320)
+                    .HasColumnType("TEXT")
+                    .HasColumnName("email");
+
+                b.Property<string>("GoogleSubject")
+                    .IsRequired()
+                    .HasMaxLength(255)
+                    .HasColumnType("TEXT")
+                    .HasColumnName("google_subject");
+
+                b.Property<DateTime?>("LastSignInAt")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("last_sign_in_at");
+
+                b.Property<string>("Name")
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT")
+                    .HasColumnName("name");
+
+                b.Property<string>("PictureUrl")
+                    .HasMaxLength(2048)
+                    .HasColumnType("TEXT")
+                    .HasColumnName("picture_url");
+
+                b.Property<string>("RefinementModel")
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT")
+                    .HasColumnName("refinement_model");
+
+                b.Property<string>("RefinementProvider")
+                    .HasMaxLength(32)
+                    .HasColumnType("TEXT")
+                    .HasColumnName("refinement_provider");
+
+                b.Property<string>("TranscriptionModel")
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT")
+                    .HasColumnName("transcription_model");
+
+                b.Property<string>("TranscriptionProvider")
+                    .HasMaxLength(32)
+                    .HasColumnType("TEXT")
+                    .HasColumnName("transcription_provider");
+
+                b.HasKey("Id")
+                    .HasName("pk_users");
+
+                b.HasIndex("GoogleSubject")
+                    .IsUnique()
+                    .HasDatabaseName("ix_users_google_subject");
+
+                b.ToTable("users");
+            });
+
+        modelBuilder.Entity("Echo.API.Entities.ProviderCredential", b =>
+            {
+                b.HasOne("Echo.API.Entities.User", "User")
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("fk_provider_credentials_users_user_id");
+
+                b.Navigation("User");
+            });
+
+        modelBuilder.Entity("Echo.API.Entities.Recording", b =>
+            {
+                b.HasOne("Echo.API.Entities.User", "User")
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("fk_recordings_users_user_id");
+
+                b.Navigation("User");
             });
 
         modelBuilder.Entity("Echo.API.Entities.RefinementJob", b =>

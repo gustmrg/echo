@@ -17,10 +17,12 @@ public sealed class JobDispatchTests : IAsyncLifetime
     public async Task DisposeAsync() { await db.DisposeAsync(); Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); File.Delete(path); }
     private async Task<Recording> Recording()
     {
+        var user = new User { Id = Guid.CreateVersion7(), GoogleSubject = Guid.NewGuid().ToString(), Email = "tester@example.com" };
+        db.Users.Add(user);
         var id = Guid.CreateVersion7();
         var recording = new Recording
         {
-            Id = id, FileName = "test.wav", ContentType = "audio/wav", StorageKey = "recordings/audio.wav",
+            Id = id, UserId = user.Id, FileName = "test.wav", ContentType = "audio/wav", StorageKey = "recordings/audio.wav",
             UploadKey = Guid.NewGuid().ToString(), UploadHash = "hash",
             TranscriptionJob = new TranscriptionJob { Id = Guid.CreateVersion7(), RecordingId = id }
         };

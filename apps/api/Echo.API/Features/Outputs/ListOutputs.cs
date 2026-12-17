@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Echo.API.Database;
 using Echo.API.Entities;
 using Echo.API.Shared;
@@ -21,9 +22,11 @@ public sealed record OutputSummary(
 public sealed class ListOutputs
 {
     public static async Task<Results<Ok<PagedResponse<OutputSummary>>, ProblemHttpResult>> Handle(
-        EchoDbContext db, string? format, int? page, int? pageSize, CancellationToken ct)
+        EchoDbContext db, ClaimsPrincipal principal, string? format, int? page, int? pageSize, CancellationToken ct)
     {
+        var userId = principal.UserId();
         var query = db.RefinementJobs.AsNoTracking()
+            .Where(j => j.Recording.UserId == userId)
             .Where(j => j.Status == JobStatus.Completed && j.TranscriptRevision == j.Recording.TranscriptRevision)
             // Regenerations replace earlier outputs of the same format.
             .Where(j => !db.RefinementJobs.Any(newer =>

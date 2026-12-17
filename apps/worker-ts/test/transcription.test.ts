@@ -250,7 +250,12 @@ describe('createTranscriber', () => {
       baseUrl: 'https://openrouter.example/api/v1',
       model: 'openai/whisper-1',
     })
-    const openAI = createTranscriber({ provider: 'openai', apiKey: 'openai-key' })
+    const openAI = createTranscriber({
+      provider: 'openai',
+      apiKey: 'openai-key',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4o-transcribe',
+    })
 
     assert.ok(openRouter instanceof OpenRouterTranscriber)
     assert.ok(openAI instanceof OpenAITranscriber)
