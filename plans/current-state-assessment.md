@@ -1,223 +1,135 @@
 # Echo Current-State Assessment
 
-**Assessed:** 2026-08-23  
-**Baseline commit:** `3f48eb0`  
-**Scope:** Current `main` working tree, including the substantial uncommitted changes under `apps/web/`
+**Assessed:** 2026-12-17
+**Baseline:** `main` at `d61dbda` plus the `feat/sso-and-provider-settings` branch (Google sign-in,
+ownership, per-user AI keys)
+**Supersedes:** the 2026-08-23 assessment of the Go-worker prototype
 
 ## Executive summary
 
-Echo is a promising but currently nonfunctional end-to-end prototype. The current web application presents a fairly polished speech-to-text workflow, but the real upload-to-transcription path has multiple integration breaks. It is not ready for production or public exposure.
+Echo is a working end-to-end application for private use. Upload, transcription, review, AI
+refinement and export run against real infrastructure (SQLite, RabbitMQ, S3) and real providers,
+and CI runs unit, integration and browser tests on every push.
 
-The most important defect is schema drift between the .NET migrations and the Go worker: the latest migration removes `transcription_jobs.raw_text`, while the worker still selects and updates that column. Consequently, a worker connected to the current migrated database cannot claim or complete transcription jobs.
+Every critical finding from August is resolved: the Go worker and its schema drift are gone,
+RabbitMQ is the single dispatch path behind a transactional outbox, job transitions are fenced by
+claim tokens with bounded retries, the dev proxy is fixed, and refinement and transcript revisions
+are durable on the server. The last blocker for multi-user use, authentication and ownership, is
+implemented on the current branch.
 
-The repository also contains two competing dispatch mechanisms. The API creates a durable SQLite job and then synchronously publishes a RabbitMQ message, while the worker ignores RabbitMQ and polls SQLite. RabbitMQ is not correctly connected or configured in Docker Compose, so a valid upload can be stored and committed but still return an error to the client.
+What remains is about running Echo outside a developer machine (web hosting, secrets, broker
+credentials), scaling the library views, and a few UI gaps over existing API features.
 
-The recommended immediate milestone is one reliable happy path:
+## Resolved since the previous assessment
 
-1. Upload or record audio.
-2. Persist the recording and one transcription job.
-3. Claim and process the job reliably.
-4. Persist the transcript and terminal status atomically.
-5. Display and edit the transcript in the web application.
+| Previous finding | Resolution |
+|---|---|
+| Worker incompatible with migrated schema | Go worker removed; the TypeScript worker never touches SQLite |
+| Two competing dispatch mechanisms | RabbitMQ only, fed by a SQLite outbox with publisher confirms |
+| Non-atomic, unrecoverable job transitions | Claim tokens, idempotent result handling, 3 attempts with backoff |
+| Broken web dev proxy | Proxy keeps the `/api` prefix; `/auth` and `/signin-google` added |
+| No integration coverage or CI | API tests, worker unit + RabbitMQ recovery tests, Playwright e2e, CI workflow |
+| No authentication or ownership | Google SSO with allowlist; every query scoped by user (this branch) |
+| Upload lost on failure | Recording kept until uploaded; IndexedDB outbox for offline capture |
+| Browser-local transcript and outputs | Server-side revisions and outputs; browser keeps only a recovery draft |
+| Mocked refinement | Real provider calls through the worker, prompt-versioned |
+| High-severity NuGet advisories | No advisories reported by the .NET 11 build |
+| Obsolete feature documentation | `docs/FEATURES.md` rewritten as built |
 
-Authentication, server-side transcript revisions, and real AI refinement should follow once this baseline is covered by integration tests.
+## Current findings
 
-## Architecture as built
+### 1. The web app has no production hosting path
 
-| Component | Technology | Current responsibility |
-|---|---|---|
-| Web | React 19, Vite, TanStack Router, TanStack Query | Capture/import audio, upload, dashboard, polling, local transcript editing, mocked refinement, export |
-| API | .NET 10 Minimal API, EF Core | Recording CRUD, upload validation, S3/MinIO storage, migrations, RabbitMQ publishing |
-| Worker | Go, `database/sql` | Poll SQLite, download audio, call OpenAI or OpenRouter, update job and recording state |
-| Database | SQLite | Recordings and transcription jobs shared by the API and worker |
-| Object storage | MinIO locally; S3-compatible production target | Uploaded audio files |
-| Messaging | RabbitMQ | Declared and published to by the API, but not consumed by the worker |
+- **Category:** Deployment
+- **Impact:** High for anyone deploying Echo. Compose runs the API, worker and infrastructure, but
+  the SPA only runs through `pnpm dev`. Google sign-in also needs the web app and API on one origin.
+- **Effort:** S–M
+- **Evidence:** `docker-compose.yml` has no web service; the API serves no static files.
+- **Recommended response:** Either serve the built SPA from the API (`UseStaticFiles` + fallback to
+  `index.html`), or add a reverse proxy service (e.g. Caddy) that serves `dist/` and forwards
+  `/api`, `/auth` and `/signin-google`. The first keeps one container and one origin.
 
-This broadly follows the repository's vertical-slice API and small internal Go package conventions. The main architectural problem is not excessive abstraction; it is that the persistence and dispatch contracts have diverged across the services.
-
-## Existing feature state
-
-| Feature | State | Assessment |
-|---|---|---|
-| Audio recording and import | Mostly implemented | Live recording, pause/resume, timer, input levels, 30-minute cap, file import, and client validation exist in the current uncommitted web work. |
-| Upload and object storage | Implemented, integration broken | The API validates file size, declared type, and basic signatures before storing audio in S3/MinIO. Web routing and RabbitMQ failures prevent a reliable successful request. |
-| Transcription | Currently broken | OpenAI and OpenRouter provider implementations exist, but worker SQL is incompatible with the latest schema. |
-| Status tracking | Partial | Detail polling exists. Worker failures do not update recording status, interrupted jobs have no recovery lease, and completion uses multiple non-atomic writes. |
-| Transcript review and editing | Browser-only prototype | The editor provides undo/redo, reset, word/character counts, and debounced saving, but edits live only in `localStorage`. |
-| AI refinement | Mock only | Four formats are available, but output is generated by client-side text transformation rather than an AI provider. |
-| Output and export | Implemented over mock data | Formatted preview, clipboard copy, Markdown download, regeneration, and per-format caching exist. |
-| Dashboard and history | Partial | Search, filters, date grouping, detail navigation, polling, and deletion exist. The API list is unpaginated and unordered, and there is no title-editing workflow. |
-| Authentication and ownership | Not implemented | Recording routes are unauthenticated and database records have no owner. |
-| Persistence | Partial | Recording metadata and audio are persisted. Transcript persistence is broken by schema drift; transcript edits and refined outputs are browser-local. |
-| Settings | Informational only | The page describes which pipeline stages are real or mocked; it does not expose configurable settings. |
-| Docker deployment | Incomplete | API, worker, MinIO, and RabbitMQ are defined. The broker is miswired, and the web application has no Compose service or production deployment path here. |
-
-## Prioritized findings
-
-### 1. Align the worker with the migrated transcription schema
-
-- **Category:** Correctness
-- **Impact:** Critical. Against the current migrated database, the worker's first claim query references a nonexistent column, so transcription does not run.
-- **Effort:** M
-- **Fix risk:** Medium; the persistence contract and state transitions span the API and worker.
-- **Confidence:** High
-- **Evidence:** `apps/api/Echo.API/Database/Migrations/20260605022109_ChangeTranscriptionJobRelationship.cs:17` removes `transcription_jobs.raw_text` and adds `recordings.transcribed_text`. `apps/worker/internal/db/transcription_jobs.go:14` still returns the removed column, and `apps/worker/internal/db/transcription_jobs.go:46` still writes it.
-- **Recommended response:** Update worker models and SQL to persist transcript text on the recording. Cover the actual EF-migrated schema with a worker integration test.
-
-### 2. Correct the web development proxy
-
-- **Category:** Correctness / developer experience
-- **Impact:** High. The web client calls `/api/recordings`, but Vite removes `/api` before forwarding, while the backend routes are rooted at `/api`. The development UI therefore reaches nonexistent backend routes.
-- **Effort:** S
-- **Fix risk:** Low
-- **Confidence:** High
-- **Evidence:** `apps/web/vite.config.ts:9` rewrites away `/api`; `apps/api/Echo.API/Program.cs:24` maps the API group under `/api`.
-- **Recommended response:** Preserve the prefix in the proxy or deliberately change both sides to one canonical route contract. Add a small smoke test that loads and creates recordings through the dev-facing URL.
-
-### 3. Choose one transcription dispatch mechanism
-
-- **Category:** Correctness / architecture
-- **Impact:** Critical. The API commits durable data before an uncaught RabbitMQ publish. In the documented Compose stack the broker is unreachable from the API, so a valid upload can be persisted and still return HTTP 500. Client retries can create duplicate recordings.
-- **Effort:** M
-- **Fix risk:** Medium; queue semantics and deployment configuration will change.
-- **Confidence:** High
-- **Evidence:** `apps/api/Echo.API/Features/Recordings/CreateRecording.cs:72` commits before publishing at line 94. `docker-compose.yml:6` supplies no RabbitMQ configuration to the API, and the broker declared at line 79 is not attached to the API's network. `apps/worker/main.go:49` continues to poll SQLite and never consumes RabbitMQ.
-- **Recommended response:** For the present single-host/shared-SQLite design, keep SQLite as the authoritative queue and remove the broker dependency until a real broker consumer and delivery design are ready. If RabbitMQ is retained, introduce an outbox, consumer acknowledgements, idempotency, and correct networking.
-
-### 4. Make job and recording transitions coherent and recoverable
-
-- **Category:** Correctness
-- **Impact:** High. Failed jobs leave recordings pending; completion can update the job but fail before updating the recording; a crash after claiming leaves a job in `processing` forever.
-- **Effort:** M
-- **Fix risk:** Medium
-- **Confidence:** High
-- **Evidence:** `apps/worker/main.go:115` completes the job before separately updating the recording. `apps/worker/main.go:128` marks only the job failed. `apps/worker/internal/db/transcription_jobs.go:15` changes a job to `processing`, while line 19 only reclaims `created` jobs.
-- **Recommended response:** Define legal paired transitions and perform transcript, job, and recording updates in transactions. Add processing leases or explicit interruption recovery, affected-row checks, provider deadlines, and bounded retry semantics.
-
-### 5. Establish API, worker, and web integration coverage
-
-- **Category:** Test coverage / developer experience
-- **Impact:** High. The current Go tests pass even though the worker is incompatible with the production schema. Critical API and browser workflow paths have no automated coverage, and no CI workflow was found.
-- **Effort:** M
-- **Fix risk:** Low
-- **Confidence:** High
-- **Evidence:** The API solution contains no test project. Worker tests cover timestamp parsing, configuration, and provider requests but not `Store` queries or the job state machine. `apps/web/package.json` has no test command.
-- **Recommended response:** Start with a real migrated-SQLite worker test and API tests using temporary SQLite plus fake storage/dispatch dependencies. Add focused web tests for recorder finalization, upload failure, polling, local persistence, and refinement caching, followed by one browser happy-path test.
-
-### 6. Add authentication and recording ownership before public exposure
-
-- **Category:** Security
-- **Impact:** High in any shared or internet-reachable deployment. Any caller can list transcripts, retrieve records, create paid transcription work, and delete arbitrary recordings.
-- **Effort:** L
-- **Fix risk:** High; this introduces user identity, ownership data, migrations, and coordinated client behavior.
-- **Confidence:** High
-- **Evidence:** `apps/api/Echo.API/Program.cs` configures no authentication or authorization. `apps/api/Echo.API/Features/Recordings/RecordingEndpoints.cs:7` applies no authorization requirement, and `apps/api/Echo.API/Features/Recordings/GetRecordings.cs:13` returns all recordings.
-- **Recommended response:** Add server-side identity and recording ownership, scope every query and mutation, and explicitly define any guest-mode limits.
-
-### 7. Isolate the production RabbitMQ deployment
+### 2. Production secrets and broker credentials rely on operator discipline
 
 - **Category:** Security / deployment
-- **Impact:** High when the production Compose overlay is deployed on a host without compensating firewall rules. Broker and management ports remain published, using fixed credentials committed in the base Compose configuration.
+- **Impact:** Medium–High. Compose falls back to the development RabbitMQ password `echo-dev-only`
+  when `RABBITMQ_PASSWORD` is unset, and nothing fails fast in Production.
+  `PROVIDER_KEY_SECRET` has no rotation path: changing it makes every saved key unreadable.
+  ASP.NET Data Protection keys sit unencrypted in the same volume as SQLite.
 - **Effort:** S
-- **Fix risk:** Low
-- **Confidence:** High for the Compose configuration; actual exposure depends on deployment networking.
-- **Evidence:** `docker-compose.yml:81` publishes broker and management ports and defines fixed credentials. `docker-compose.prod.yml` does not replace those credentials or remove the host bindings.
-- **Recommended response:** Keep broker ports private in production, source credentials from deployment secrets, restrict management access, and rotate the committed credential type.
+- **Evidence:** `docker-compose.yml` defaults; `ProviderKeyCipher` uses one key; the API logs
+  "No XML encryptor configured" on startup.
+- **Recommended response:** Make the production overlay require broker credentials and
+  `PROVIDER_KEY_SECRET` (`${VAR:?}`); document backup of the secret; consider a key id prefix on
+  ciphertexts to allow rotation; optionally protect Data Protection keys with a certificate.
 
-### 8. Make recording finalization and upload recoverable
-
-- **Category:** Correctness / user experience
-- **Impact:** Medium to high. A transient upload failure after a long recording loses the only useful capture and forces the user to record again. Rapid repeated finalization can also produce duplicate or partial uploads.
-- **Effort:** S for immediate retention/single-flight behavior; M/L for a durable browser outbox
-- **Fix risk:** Low for the immediate fix
-- **Confidence:** High
-- **Evidence:** `apps/web/src/routes/record.tsx:57` scopes the final blob to one upload attempt, while the failure UI around line 184 has no retry action. `apps/web/src/hooks/useAudioRecorder.ts:140` permits separate stop calls rather than joining one in-flight finalization.
-- **Recommended response:** Retain the finalized file until upload succeeds or the user discards it, expose Retry and Download recovery actions, and make stopping single-flight. Consider an IndexedDB-backed draft/outbox later.
-
-### 9. Invalidate and delete browser-local content correctly
-
-- **Category:** Correctness / privacy
-- **Impact:** Medium. Editing a transcript can continue showing cached output generated from an older version. Deleting a recording does not remove its transcript or outputs from browser storage despite the UI promising permanent deletion.
-- **Effort:** S
-- **Fix risk:** Low
-- **Confidence:** High
-- **Evidence:** `apps/web/src/lib/storage.ts:9` keys transcripts separately from outputs, and output keys contain no transcript revision. `apps/web/src/routes/recordings.$recordingId.refine.tsx:48` reuses any cached output. `apps/web/src/routes/recordings.$recordingId.tsx:28` performs no local cleanup after server deletion.
-- **Recommended response:** Store a transcript hash/revision with outputs, invalidate stale results, and provide one recording-scoped cleanup function invoked after confirmed deletion.
-
-### 10. Paginate and slim recording history
+### 3. The library loads every recording with full transcripts
 
 - **Category:** Performance
-- **Impact:** Medium as usage grows. The list endpoint loads every row with no stable ordering or limit and includes full transcript bodies even though the dashboard needs only summary fields.
+- **Impact:** Medium as libraries grow. The web app requests the unpaginated list and filters in
+  the browser; each list item includes `transcribedText` and `editedText`.
 - **Effort:** S
-- **Fix risk:** Low
-- **Confidence:** High
-- **Evidence:** `apps/api/Echo.API/Features/Recordings/GetRecordings.cs:13` materializes the whole table. `apps/api/Echo.API/Features/Recordings/RecordingResponse.cs:12` includes transcript content in the shared list/detail response.
-- **Recommended response:** Add stable newest-first pagination, project summary DTO fields in SQL, and reserve transcript content for the detail endpoint.
+- **Evidence:** `apps/web/src/api/recordings.ts` calls `/recordings` without paging;
+  `RecordingResponse` is shared by list and detail.
+- **Recommended response:** Add a summary DTO for the list, use the existing `page`/`pageSize`/`q`/
+  `status` parameters from the UI, and keep transcript bodies on the detail endpoint.
 
-### 11. Resolve the current high-severity NuGet warnings
+### 4. API features without UI
 
-- **Category:** Dependencies / security
-- **Impact:** Requires prompt triage. The API build reports known high-severity advisories in transitive `Microsoft.OpenApi` and SQLite native-library packages; SQLite is on the primary runtime path.
-- **Effort:** S to M
-- **Fix risk:** Low to medium depending on the required parent-package upgrades.
-- **Confidence:** High that warnings are present; exploitability in Echo was not established by this assessment.
-- **Evidence:** `dotnet build Echo.slnx --no-restore` reported both warnings while building dependencies declared from `apps/api/Echo.API/Echo.API.csproj`.
-- **Recommended response:** Identify the parent dependency and fixed versions, upgrade deliberately, rebuild, and add a dependency-audit CI gate.
+- **Category:** Product
+- **Impact:** Low–Medium. Rename (`PATCH /api/recordings/{id}`) and audio playback
+  (`GET /api/recordings/{id}/audio`) exist but are unreachable from the app.
+- **Effort:** S each
+- **Recommended response:** Inline title editing on the detail page and an `<audio>` element that
+  streams from the API (cookies are sent automatically on same-origin requests).
 
-### 12. Replace obsolete feature documentation with an as-built roadmap
+### 5. Invalid provider keys surface only on the first job
 
-- **Category:** Documentation
-- **Impact:** Medium. The main planning document directs maintainers toward a different framework, authentication library, database, ORM, and refinement provider than the current implementation.
-- **Effort:** S
-- **Fix risk:** Low
-- **Confidence:** High
-- **Evidence:** `docs/FEATURES.md` describes TanStack Start, Better Auth, PostgreSQL, Drizzle, and Anthropic Claude. The repository uses React/Vite, a .NET API, a Go worker, SQLite, and client-side mocked refinement. `README.md:3` also calls Echo a text-to-speech application even though the implemented pipeline is speech-to-text.
-- **Recommended response:** Convert the document into a Live / Local mock / Planned capability matrix, document current architecture, and move unresolved choices into explicit roadmap or decision records.
+- **Category:** UX
+- **Impact:** Low–Medium. A mistyped key is accepted in Settings; the user learns about it when a
+  transcription fails with "rejected the API key". The failure is immediate and non-retryable, so
+  no attempts are wasted.
+- **Effort:** S–M
+- **Recommended response:** A "test key" action. Running it through the worker (a lightweight job)
+  keeps provider egress and base URLs out of the API.
 
-## Verification results
+### 6. Single API instance by design
 
-| Command | Result |
+- **Category:** Architecture
+- **Impact:** Low today. SQLite and the single `RabbitJobTransport` loop assume one API process.
+  Running two replicas would contend on SQLite writes and duplicate outbox publishing.
+- **Recommended response:** Document as a constraint. Revisit (PostgreSQL, outbox locking) only if
+  horizontal scaling becomes a requirement.
+
+### 7. Duplicated provider defaults across API and worker
+
+- **Category:** Maintainability
+- **Impact:** Low. Default models per provider exist in `Features/Settings/AiProviders.cs` and
+  `src/providers/catalog.ts`. The API always sends an explicit model for per-user jobs, so a
+  mismatch only affects the server-default path and what the UI shows as placeholder.
+- **Recommended response:** Keep the cross-reference comments; add a contract test if the list grows.
+
+### 8. Local e2e needs the .NET 11 runtime on the host
+
+- **Category:** Developer experience
+- **Impact:** Low. `scripts/e2e-stack.mjs` runs the API DLL with the host's `dotnet`. Machines with
+  only older SDKs (or none) cannot run Playwright locally; CI is unaffected.
+- **Recommended response:** Optionally run the API from its Docker image in the e2e harness.
+
+## Verification results (2026-12-17)
+
+| Check | Result |
 |---|---|
-| `dotnet build Echo.slnx --no-restore` from `apps/api/` | Passed with two known high-severity dependency warnings |
-| `go test ./...` from `apps/worker/` | Passed |
-| `go vet ./...` from `apps/worker/` | Passed |
-| Web build and lint | Not run: this assessment environment had no Node/npm executable available |
+| `dotnet test apps/api/Echo.slnx` (SDK 11 in Docker) | 15 passed |
+| Worker `typecheck`, `lint`, `test` | Passed, 39 tests |
+| Web `lint`, `test`, `build` | Passed, 4 tests |
+| Web `test:e2e` | Not run locally (no .NET 11 runtime on host); runs in CI |
+| Compose stack, manual | Migration over existing data, 401 without session, allowlist 403, dev login, per-user key transcription and refinement with no server fallback, rejected-key and no-provider errors, cross-user 404s, revocation on allowlist removal, session survives API restart |
 
-No API test project, web tests, or CI workflow was found. The worker test suite does not exercise its SQLite queries against the EF migration set.
+## Recommended order
 
-## Recommended implementation order
-
-1. Add a migrated-SQLite integration test that reproduces the worker schema failure.
-2. Align the worker schema and make success/failure transitions atomic.
-3. Select one queue mechanism and make recording creation truthful and idempotent.
-4. Fix the web proxy and add a minimal browser/API smoke test.
-5. Add worker leases, timeouts, bounded retries, and failed-transcription retry UX.
-6. Make stopped recordings recoverable and browser-local content revision-aware.
-7. Paginate the dashboard and separate summary/detail responses.
-8. Add authentication and ownership before deploying to multiple users or exposing the API publicly.
-9. Move transcript revisions and refinement to durable server-side entities.
-10. Replace the client refinement mock with a real asynchronous provider integration.
-
-The test baseline should land before the schema, state-machine, and dispatch refactors. Authentication is required before public exposure, but stabilizing the core single-user workflow first will reduce the blast radius of that larger change.
-
-## Grounded product directions
-
-### Revisioned server-side review and refinement
-
-The web helpers explicitly identify transcript edits and outputs as unsupported API stages, while API routing keys already reserve refinement events. A revisioned transcript/output model would turn the project's stated differentiator into a durable, cross-session workflow. This is a large change because revision semantics, provider selection, persistence, and idempotency must be designed together.
-
-### Recoverable capture outbox
-
-Long recordings are accumulated in memory and handed immediately to one network mutation. An IndexedDB-backed draft/outbox would protect users from connectivity failures and browser reloads. This needs explicit quota, retention, cleanup, and privacy behavior.
-
-### Failed-transcription retry
-
-The worker records retry counts and failure state, but the UI only offers deletion and re-recording. An idempotent retry endpoint plus actionable failure reasons would recover expensive uploads without forcing the user to start over.
-
-## Audit boundaries
-
-- This was a standard, hotspot-weighted static assessment rather than an exhaustive security penetration test.
-- External services were not contacted, and no real OpenAI/OpenRouter, MinIO, S3, or RabbitMQ transaction was executed.
-- Docker Compose was inspected statically rather than started as a full stack.
-- Web compilation and linting could not be executed because the environment lacked a Node runtime.
-- Dependency warnings were recorded from the local .NET build; reachability and advisory-specific exploitability were not independently established.
+1. Production hosting for the web app on the API origin (finding 1).
+2. Fail-fast production secrets and broker credentials (finding 2).
+3. List summary DTO and paging in the UI (finding 3).
+4. Rename and playback UI (finding 4).
+5. Key test action, then local model support (finding 5, roadmap F10).

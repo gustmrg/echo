@@ -1,276 +1,153 @@
-# Echo — Features Document
+# Echo — Features
 
-> **Version:** 1.0  
-> **Last updated:** February 28, 2026  
-> **Status:** Planning
+> **Last updated:** December 17, 2026
+> **Status:** Private beta. Core workflow, Google sign-in and per-user AI keys are implemented.
 
----
+Echo turns spoken audio into structured text: record or import audio, transcribe it,
+review the transcript, and let AI reshape it into a blog post, interview, notes or
+news brief. Work is saved on the server, so any note can be picked up later.
 
-## Overview
+## Architecture at a glance
 
-Echo transforms spoken audio into polished, structured text. This document describes each feature area of the application, how it works, and the technical approach behind it.
+| Component | Stack | Responsibility |
+|---|---|---|
+| Web (`apps/web`) | React 19, Vite, TanStack Router/Query, Tailwind v4, PWA | Capture, library, review, refinement UI, settings |
+| API (`apps/api`) | ASP.NET Core 11 Minimal API, EF Core + SQLite | Auth, ownership, recordings, revisions, job outbox, provider keys |
+| Worker (`apps/worker-ts`) | Node 24, TypeScript | Consumes jobs, reads audio from S3, calls AI providers |
+| Messaging | RabbitMQ | `echo.jobs` / `echo.results`, publisher confirms, at-least-once |
+| Object storage | SeaweedFS (dev), AWS S3 (prod) | Original audio, keyed `recordings/<id>/<random>.<ext>` |
 
----
+Only the API touches SQLite. See [job queue protocol](JOB-QUEUE.md) for delivery guarantees.
 
-## F1: Audio Capture
+## Feature status
 
-### Description
-
-Audio capture is the entry point of the Echo pipeline. Users can either record audio live in the browser or import a pre-recorded file. Think of this as the "input stage" — similar to how a file upload endpoint receives raw data before any processing happens.
-
-### Capabilities
-
-- **Live recording** via the browser's MediaRecorder API with start, pause, resume, and stop controls
-- **File import** supporting common audio formats: MP3, WAV, M4A, WebM, OGG
-- **Waveform visualization** during recording so users can confirm audio is being captured
-- **Recording timer** displaying elapsed duration in real time
-- **Max duration** of 30 minutes for MVP (extensible in future releases)
-- **Audio quality target** of 16kHz+ sample rate for optimal transcription accuracy
-
-### Technical Approach
-
-The frontend uses the `navigator.mediaDevices.getUserMedia()` API to access the microphone and pipes the stream into a `MediaRecorder` instance. Audio chunks are accumulated in memory as `Blob` segments and merged into a single file on stop. For file imports, a standard file input accepts the supported MIME types and validates format/size before proceeding.
-
-### Acceptance Criteria
-
-- [ ] User can start, pause, resume, and stop a recording
-- [ ] User can import an audio file from their device
-- [ ] A waveform or level indicator is visible during recording
-- [ ] Unsupported file formats show a clear error message
-- [ ] Files over the size limit are rejected with guidance
+| # | Feature | Status |
+|---|---|---|
+| F1 | Audio capture | Implemented |
+| F2 | Transcription | Implemented |
+| F3 | Transcript review and editing | Implemented |
+| F4 | AI refinement | Implemented |
+| F5 | Output and export | Implemented |
+| F6 | Authentication (Google SSO) | Implemented |
+| F7 | Library and history | Implemented (rename and playback are API-only) |
+| F8 | AI provider settings (bring your own key) | Implemented |
+| F9 | Installable PWA and offline capture | Implemented |
+| F10 | Local models | Planned |
 
 ---
 
-## F2: Audio Transcription
+## F1: Audio capture
 
-### Description
+- Live recording with `MediaRecorder`: start, pause, resume, stop, live waveform and timer.
+- Recordings stop automatically at **30 minutes**; uploads are limited to **25 MB**.
+- File import for MP3, WAV, M4A/MP4, WebM, OGG and FLAC. The API checks the declared
+  type against the file signature before storing it.
+- Uploads carry an `Idempotency-Key`; retrying the same file returns the original recording,
+  and reusing a key with different audio is rejected.
+- A stopped recording stays in the page until it is uploaded or discarded, with a
+  "Download audio" escape hatch if the upload keeps failing.
 
-Transcription converts captured audio into raw text using OpenAI Whisper. The processing happens entirely on the server side — the client uploads the audio, the server calls Whisper, and the result comes back as plain text. If you're familiar with C# backend patterns, this is like a controller action that receives a file, delegates to an external service, and returns the result.
+## F2: Transcription
 
-### Capabilities
+- Runs asynchronously: the upload commits the recording and a transcription job, and the
+  worker processes it through RabbitMQ. Status moves `pending → transcribing → transcribed | failed`.
+- Providers: **OpenAI**, **OpenRouter** and **Groq**, chosen per user (F8) or by the server default.
+- Transient provider failures are retried (one redelivery per attempt, up to three attempts with
+  5 s / 10 s backoff). A rejected API key, missing configuration or unsupported audio fails
+  immediately with a message the user can act on.
+- Failed transcriptions can be retried manually; the retry reuses the stored audio.
 
-- **OpenAI Whisper API** integration for speech-to-text conversion
-- **Server-side processing** via TanStack Start server functions (API keys never exposed to the client)
-- **Multipart upload** using multer-style file handling on the backend
-- **Progress indication** with status updates: uploading → processing → complete
-- **Language detection** — English primary, with Whisper's automatic detection for other languages
-- **Error recovery** with clear messages if transcription fails (network, timeout, bad audio)
+## F3: Transcript review and editing
 
-### Technical Approach
+- Editable transcript with undo/redo, word and character counts.
+- Edits are saved to the server against a revision number (optimistic concurrency); a save from
+  a stale session is rejected instead of overwriting newer text.
+- The browser keeps only a recovery draft per revision; leaving the editor waits for the save.
+- The original transcription is kept alongside the edited text.
 
-A TanStack Start server function receives the audio blob as multipart form data. The server function forwards the file to the OpenAI Whisper API endpoint, awaits the response, and returns the transcribed text to the client. Environment variables for the API key are managed via T3Env and only accessible server-side.
+## F4: AI refinement
 
-### Acceptance Criteria
+| Format | Behavior |
+|---|---|
+| Blog post | Introduction, headings, conclusion; preserves the author's voice |
+| Interview | Readable exchange; keeps speaker labels only when present, never invents them |
+| Notes | Topics, decisions, open questions and action items |
+| News brief | Most important facts first, then supporting details |
 
-- [ ] Audio is uploaded and transcribed without exposing API keys to the browser
-- [ ] User sees a progress indicator during transcription
-- [ ] Transcription completes in under 3 minutes for 10-minute audio
-- [ ] Failed transcriptions show a user-friendly error with retry option
-- [ ] Transcribed text appears in the review editor
+- Prompts live in the worker and are versioned (`prompt_version` is stored with each output).
+- The job snapshots the transcript it was asked to refine, so later edits never change it.
+- Outputs belong to a transcript revision; editing the text hides older outputs from the current view.
+- "Regenerate" creates a new output; otherwise an existing or in-flight output for the same
+  revision and format is reused.
 
----
+## F5: Output and export
 
-## F3: Transcript Review & Editing
+- Formatted Markdown preview, one-click copy and **Download .md**.
+- "Saved outputs" lists the latest output per recording and format for current revisions.
 
-### Description
+## F6: Authentication (Google SSO)
 
-After transcription, users can review and edit the raw text before AI refinement. This is the "quality gate" — like a code review step in a CI/CD pipeline where you inspect the output and fix issues before promoting it to the next stage.
+- Sign-in with Google (OAuth 2.0 / OpenID Connect) handled entirely by the API. The browser
+  receives an `HttpOnly`, `SameSite=Lax` session cookie; the SPA never sees tokens.
+- Access is restricted by an **allowlist** of emails and/or `@domain` entries
+  (`ECHO_ALLOWED_EMAILS`). Only Google-verified emails are accepted.
+- The allowlist is re-checked on every request, so removing an email revokes existing sessions.
+- Sessions last 30 days with sliding expiration and survive API restarts (Data Protection keys
+  are persisted in the API volume).
+- Every recording, output and setting belongs to a user; other users get `404`.
+- Recordings created before accounts existed are adopted by the first account that signs in.
+- Development and tests can enable `POST /auth/dev-login` (allowlisted emails only, never in Production).
 
-### Capabilities
+## F7: Library and history
 
-- **Editable text area** displaying the full transcript
-- **Undo/redo** support for standard editing workflows
-- **Auto-save** to prevent data loss (debounced writes to local state or database)
-- **Character/word count** for content awareness
-- **Clear CTA** to proceed to format selection once review is complete
+- Recordings list, newest first, with search by title or file name and status filters
+  (filtering happens in the browser over the full list).
+- Detail view with status, transcript and outputs.
+- Delete removes the recording, its jobs, outputs and stored audio.
+- Rename (`PATCH /api/recordings/{id}`) and audio streaming (`GET /api/recordings/{id}/audio`)
+  exist in the API but have no UI yet.
 
-### Technical Approach
+## F8: AI provider settings (bring your own key)
 
-The review screen renders the transcript in a controlled `<textarea>` or rich text component. Edit state is managed in React state with optional persistence to the database via a server function if the user is authenticated. Navigation guards warn users about unsaved changes.
+- Each user saves API keys for OpenAI, OpenRouter and Groq in **Settings**. Keys are write-only:
+  the UI shows only the last four characters.
+- Transcription and refinement each get their own provider and optional model; an empty model
+  uses the provider default. "Server default" uses the worker's environment configuration.
+- Keys are encrypted with AES-256-GCM (`PROVIDER_KEY_SECRET`, shared by API and worker) when
+  saved. The same ciphertext is stored in SQLite and sent in the job message; only the worker
+  decrypts it. Neither the database, the outbox nor RabbitMQ holds a plaintext key.
+- The selection is resolved when a job is dispatched, so a corrected key applies to the next retry.
+- Removing a key clears any selection that used it.
 
-### Acceptance Criteria
+## F9: Installable PWA and offline capture
 
-- [ ] Transcript is fully editable after transcription completes
-- [ ] Undo and redo work correctly
-- [ ] Edits persist if the user navigates away and returns (authenticated users)
-- [ ] User can proceed to format selection from this screen
+- Web manifest, icons and a service worker with an offline app shell. API and sign-in routes
+  are never cached.
+- Recordings captured offline are kept in an IndexedDB outbox and uploaded when the connection returns.
+- Screen Wake Lock keeps mobile screens on while recording.
 
----
+## F10: Local models (planned)
 
-## F4: AI Refinement
-
-### Description
-
-AI refinement is Echo's core differentiator. It takes the reviewed transcript and transforms it into a polished output based on the user's chosen format. This is powered by Anthropic Claude, with each format using a specialized system prompt — similar to how you'd configure different middleware behaviors based on a route parameter or strategy pattern in C#.
-
-### Capabilities
-
-- **Four output formats** with distinct AI behavior:
-
-| Format | What it does | AI behavior |
-|--------|-------------|-------------|
-| **Blog Post** | Structures content as a publishable article with intro, body, and conclusion | Adds transitions, headings, improves flow; preserves the author's voice |
-| **Interview** | Formats as dialog/Q&A preserving each speaker's personality | Identifies speakers, removes filler words, structures as exchange |
-| **Notes** | Clean, organized capture of key points | Removes verbal noise, organizes by topic, adds minimal structure |
-| **News Brief** | Factual summary with clear highlights | Extracts key facts, uses inverted pyramid, adds bullet summaries |
-
-- **Format selection UI** — card-based picker with descriptions and icons
-- **Processing indicator** while Claude generates the output
-- **Re-processing** — users can switch formats and re-run refinement on the same transcript
-
-### Technical Approach
-
-A server function receives the transcript text and selected format type. It constructs the appropriate system prompt for Claude based on the format, sends the request to the Anthropic API, and streams or returns the refined output. Each format has a dedicated prompt template stored server-side.
-
-### Acceptance Criteria
-
-- [ ] User can select from four output formats
-- [ ] AI refinement produces well-structured output matching the selected format
-- [ ] Processing completes within a reasonable time (< 30 seconds for typical transcripts)
-- [ ] User can re-process with a different format without re-transcribing
-- [ ] API errors are handled gracefully with retry option
-
----
-
-## F5: Output & Export
-
-### Description
-
-The final stage presents the polished text and gives users multiple ways to use it — copy, download, or go back and re-process with a different format.
-
-### Capabilities
-
-- **Formatted preview** displaying the refined output with appropriate styling (headings, paragraphs, bullet points depending on format)
-- **Copy to clipboard** — one-click copy of the final text
-- **Download** as `.txt` or `.md` file
-- **Re-process** — return to format selection to try a different output type
-- **Share** (future) — direct publishing to connected platforms
-
-### Acceptance Criteria
-
-- [ ] Final output renders with correct formatting for the selected type
-- [ ] Copy button copies text to clipboard and shows confirmation
-- [ ] Download produces a valid text or Markdown file
-- [ ] Re-process navigates back to format selection with the transcript preserved
+Support for local transcription and refinement (for example Ollama or a whisper.cpp server)
+through an OpenAI-compatible base URL. It needs a decision on how user-supplied URLs are
+allowed without opening the worker to SSRF.
 
 ---
 
-## F6: Authentication
+## Data model
 
-### Description
-
-Authentication enables personalized experiences — saved recordings, transcript history, and preferences. Echo uses Better Auth, which can run stateless for quick setup or database-backed with PostgreSQL for full persistence.
-
-### Capabilities
-
-- **Email/password** sign-up and login
-- **Session management** with secure, HTTP-only cookies
-- **Protected routes** — recording, transcript, and output screens require authentication
-- **Guest mode** (future) — limited usage without an account
-- **OAuth** (future) — Google and GitHub social login
-
-### Technical Approach
-
-Better Auth is configured in `src/lib/auth.ts`. In stateless mode, it works without a database for rapid prototyping. Once PostgreSQL is connected, sessions and user records are persisted via Drizzle ORM. Route guards on protected pages check session validity and redirect to login if needed.
-
-### Acceptance Criteria
-
-- [ ] Users can sign up with email and password
-- [ ] Users can log in and maintain a session
-- [ ] Protected routes redirect unauthenticated users to login
-- [ ] Session cookies are secure and HTTP-only
-
----
-
-## F7: Dashboard & History
-
-### Description
-
-The dashboard is the landing page for authenticated users, showing their recent recordings and transcriptions, and providing a quick path to start a new one.
-
-### Capabilities
-
-- **Recent recordings list** with title, date, duration, and status
-- **Quick actions** — continue editing, view output, or delete
-- **New recording CTA** — prominent button to start the capture workflow
-- **Search/filter** (future) — find past recordings by keyword or date
-
-### Technical Approach
-
-The dashboard route uses a TanStack Router loader to fetch the user's recordings from PostgreSQL via Drizzle. Each recording entry links to the appropriate step in the workflow based on its current status (transcribed, reviewed, refined).
-
-### Acceptance Criteria
-
-- [ ] Authenticated users see their recent recordings on the dashboard
-- [ ] Each recording shows its current status in the pipeline
-- [ ] Users can resume a recording at the step where they left off
-- [ ] New recording button navigates to the capture screen
-
----
-
-## F8: Data Persistence
-
-### Description
-
-Data persistence stores recordings, transcripts, and outputs so users can return to their work across sessions. This layer is optional for MVP (the app works without a database in stateless mode) but required for the full experience.
-
-### Capabilities
-
-- **PostgreSQL** database via Drizzle ORM with type-safe queries
-- **Core entities:** User, Recording, Transcript, Output
-- **Relationship model:** User → many Recordings → one Transcript → many Outputs
-- **Migration management** via Better Auth CLI and Drizzle Kit
-
-### Data Model
-
-```
-User
-├── id (primary key)
-├── email
-├── name
-└── createdAt
-
-Recording
-├── id (primary key)
-├── userId (foreign key → User)
-├── audioUrl
-├── duration
-├── status (recorded | transcribed | reviewed | refined)
-└── createdAt
-
-Transcript
-├── id (primary key)
-├── recordingId (foreign key → Recording)
-├── rawText
-├── editedText
-└── status (draft | reviewed)
-
-Output
-├── id (primary key)
-├── transcriptId (foreign key → Transcript)
-├── format (blog | interview | notes | news)
-├── content
-└── createdAt
+```text
+User ─┬─< ProviderCredential (provider, encrypted key, hint)
+      └─< Recording (audio key, transcript, edited text, revision)
+              ├── TranscriptionJob (status, attempts, claim token)
+              └─< RefinementJob (format, revision, source snapshot, output)
+                      └─< RefinementRequest (client request key → job)
+JobOutboxMessage (prepared job messages awaiting broker confirmation)
 ```
 
-### Acceptance Criteria
+## Not yet covered
 
-- [ ] Database schema is created via migrations
-- [ ] CRUD operations work for all core entities
-- [ ] Data relationships are enforced at the database level
-- [ ] The app functions in stateless mode when no database is configured
-
----
-
-## Feature Priority Matrix
-
-| Feature | Priority | Milestone | Complexity |
-|---------|----------|-----------|------------|
-| F1: Audio Capture | Must Have | M2 | Medium |
-| F2: Transcription | Must Have | M3 | Medium |
-| F3: Review & Editing | Must Have | M3 | Low |
-| F4: AI Refinement | Must Have | M4 | High |
-| F5: Output & Export | Must Have | M5 | Low |
-| F6: Authentication | Must Have | M1 | Medium |
-| F7: Dashboard & History | Should Have | M5 | Medium |
-| F8: Data Persistence | Should Have | M1 | Medium |
+- Production hosting for the web app (Compose runs API, worker and infrastructure only).
+- Rename, audio playback and server-side pagination in the web UI (all exist in the API).
+- A "test connection" check when saving a provider key; invalid keys surface on the first job.
+- Local models (F10).
