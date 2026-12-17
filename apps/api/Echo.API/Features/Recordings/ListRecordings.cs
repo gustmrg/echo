@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Echo.API.Database;
 using Echo.API.Entities;
 using Echo.API.Shared;
@@ -10,6 +11,7 @@ public sealed class ListRecordings
 {
     public static async Task<Results<Ok<List<RecordingResponse>>, ProblemHttpResult>> Handle(
         EchoDbContext db,
+        ClaimsPrincipal principal,
         HttpResponse response,
         string? status,
         string? q,
@@ -17,7 +19,8 @@ public sealed class ListRecordings
         int? pageSize,
         CancellationToken ct)
     {
-        var query = db.Recordings.AsNoTracking().Include(r => r.TranscriptionJob).AsQueryable();
+        var userId = principal.UserId();
+        var query = db.Recordings.AsNoTracking().Include(r => r.TranscriptionJob).Where(r => r.UserId == userId);
 
         if (!string.IsNullOrWhiteSpace(status))
         {

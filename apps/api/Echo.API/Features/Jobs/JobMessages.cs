@@ -12,7 +12,11 @@ public sealed record JobMessage(
     string? FileName = null,
     string? ContentType = null,
     string? SourceText = null,
-    string? Format = null);
+    string? Format = null,
+    JobAiConfig? Ai = null);
+
+// The owner's provider choice. Absent means the worker uses its environment configuration.
+public sealed record JobAiConfig(string Provider, string Model, string EncryptedApiKey);
 
 public sealed record JobResult(
     string JobId,

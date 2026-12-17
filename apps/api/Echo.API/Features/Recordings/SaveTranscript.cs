@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Echo.API.Database;
 using Echo.API.Entities;
 using Echo.API.Shared;
@@ -14,12 +15,14 @@ public sealed class SaveTranscript
     private const string StaleRevision = "The transcript changed in another session. Reload before saving.";
 
     public static async Task<Results<Ok<RecordingResponse>, NotFound, ProblemHttpResult>> Handle(
-        Guid id, SaveTranscriptRequest request, EchoDbContext db, CancellationToken ct)
+        Guid id, SaveTranscriptRequest request, ClaimsPrincipal principal, EchoDbContext db, CancellationToken ct)
     {
         if (request.Text is null || request.Text.Length > MaxTranscriptLength || request.ExpectedRevision < 0)
             return Problems.BadRequest("Transcript must be at most 200,000 characters and include a valid revision.");
 
-        var recording = await db.Recordings.Include(r => r.TranscriptionJob).SingleOrDefaultAsync(r => r.Id == id, ct);
+        var userId = principal.UserId();
+        var recording = await db.Recordings.Include(r => r.TranscriptionJob)
+            .SingleOrDefaultAsync(r => r.Id == id && r.UserId == userId, ct);
         if (recording is null)
             return TypedResults.NotFound();
         if (recording.TranscriptionJob.Status != JobStatus.Completed)

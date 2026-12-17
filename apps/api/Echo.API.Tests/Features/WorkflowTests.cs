@@ -12,7 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Echo.API.Tests.Features;
 
-public sealed class WorkflowTests : IDisposable
+public sealed class WorkflowTests : IAsyncLifetime
 {
     private readonly string root = Path.Combine(Path.GetTempPath(), $"echo-api-tests-{Guid.NewGuid():N}");
     private readonly WebApplicationFactory<Program> factory;
@@ -28,11 +28,16 @@ public sealed class WorkflowTests : IDisposable
             {
                 ["ConnectionStrings:DefaultConnection"] = $"Data Source={Path.Combine(root, "echo.db")}",
                 ["Storage:Provider"] = "Local",
-                ["Storage:Local:RootPath"] = Path.Combine(root, "files")
+                ["Storage:Local:RootPath"] = Path.Combine(root, "files"),
+                ["Auth:DevLogin"] = "true",
+                ["Auth:AllowedEmails"] = "@example.com"
             }));
         });
         client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
     }
+
+    public async Task InitializeAsync() =>
+        (await client.PostAsJsonAsync("/auth/dev-login", new { email = "tester@example.com" })).EnsureSuccessStatusCode();
 
     [Fact]
     public async Task Upload_IsDurable_AndConcurrentReplayCreatesOnlyOneJob()
@@ -173,10 +178,11 @@ public sealed class WorkflowTests : IDisposable
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<JsonElement>();
     }
-    public void Dispose()
+    public Task DisposeAsync()
     {
         client.Dispose(); factory.Dispose();
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         Directory.Delete(root, true);
+        return Task.CompletedTask;
     }
 }

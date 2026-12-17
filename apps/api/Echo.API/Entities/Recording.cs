@@ -3,6 +3,7 @@ namespace Echo.API.Entities;
 public class Recording
 {
     public Guid Id { get; set; }
+    public Guid UserId { get; set; }
     public string? Title { get; set; }
     public required string FileName { get; set; }
     public long FileSizeBytes { get; set; }
@@ -16,4 +17,5 @@ public class Recording
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? UpdatedAt { get; set; }
     public TranscriptionJob TranscriptionJob { get; set; } = null!;
+    public User User { get; set; } = null!;
 }

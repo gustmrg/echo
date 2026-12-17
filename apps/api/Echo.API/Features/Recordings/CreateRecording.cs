@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using Echo.API.Database;
@@ -19,6 +20,7 @@ public sealed class CreateRecording
         [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
         IFileStorage storage,
         EchoDbContext db,
+        ClaimsPrincipal principal,
         ILogger<CreateRecording> logger,
         CancellationToken ct)
     {
@@ -37,10 +39,11 @@ public sealed class CreateRecording
         if (!await AudioFileValidator.IsValidAudioFileAsync(stream, contentType))
             return Problems.BadRequest("File content does not match its declared type.");
 
+        var userId = principal.UserId();
         var key = uploadKey.ToString();
         var hash = await HashUploadAsync(stream, file.FileName, contentType, ct);
 
-        var existing = await FindByUploadKeyAsync(db, key, ct);
+        var existing = await FindByUploadKeyAsync(db, userId, key, ct);
         if (existing is not null)
             return Replay(existing, hash);
 
@@ -60,6 +63,7 @@ public sealed class CreateRecording
         var recording = new Recording
         {
             Id = recordingId,
+            UserId = userId,
             FileName = file.FileName,
             FileSizeBytes = file.Length,
             ContentType = contentType,
@@ -80,7 +84,7 @@ public sealed class CreateRecording
 
             // A concurrent request with the same key may have won the unique index.
             db.ChangeTracker.Clear();
-            existing = await FindByUploadKeyAsync(db, key, CancellationToken.None);
+            existing = await FindByUploadKeyAsync(db, userId, key, CancellationToken.None);
             if (existing is not null)
                 return Replay(existing, hash);
 
@@ -99,8 +103,9 @@ public sealed class CreateRecording
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{audioHash}\n{fileName}\n{contentType}")));
     }
 
-    private static Task<Recording?> FindByUploadKeyAsync(EchoDbContext db, string key, CancellationToken ct) =>
-        db.Recordings.AsNoTracking().Include(r => r.TranscriptionJob).SingleOrDefaultAsync(r => r.UploadKey == key, ct);
+    private static Task<Recording?> FindByUploadKeyAsync(EchoDbContext db, Guid userId, string key, CancellationToken ct) =>
+        db.Recordings.AsNoTracking().Include(r => r.TranscriptionJob)
+            .SingleOrDefaultAsync(r => r.UserId == userId && r.UploadKey == key, ct);
 
     private static Results<Created<RecordingResponse>, Ok<RecordingResponse>, ProblemHttpResult> Replay(
         Recording recording, string hash) =>

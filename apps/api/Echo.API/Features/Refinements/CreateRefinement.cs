@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Echo.API.Database;
 using Echo.API.Entities;
 using Echo.API.Features.Recordings;
@@ -12,13 +13,14 @@ public sealed record CreateRefinementRequest(OutputFormat? Format, int ExpectedR
 public sealed class CreateRefinement
 {
     public static async Task<Results<Accepted<RefinementResponse>, NotFound, ProblemHttpResult>> Handle(
-        Guid recordingId, CreateRefinementRequest request, EchoDbContext db, CancellationToken ct)
+        Guid recordingId, CreateRefinementRequest request, ClaimsPrincipal principal, EchoDbContext db, CancellationToken ct)
     {
         if (request.Format is not { } format || !Enum.IsDefined(format) || request.RequestKey == Guid.Empty)
             return Problems.BadRequest("Choose blog, interview, notes, or news and supply a request key.");
 
+        var userId = principal.UserId();
         var recording = await db.Recordings.AsNoTracking().Include(r => r.TranscriptionJob)
-            .SingleOrDefaultAsync(r => r.Id == recordingId, ct);
+            .SingleOrDefaultAsync(r => r.Id == recordingId && r.UserId == userId, ct);
         if (recording is null)
             return TypedResults.NotFound();
 
